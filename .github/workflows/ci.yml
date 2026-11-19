@@ -20,7 +20,7 @@ jobs:
         run: uv python install 3.11
 
       - name: Install base & dev dependencies
-        run: uv pip install --system -e ".[dev]"
+        run: uv pip install --system -e ".[dev]" scipy matplotlib requests
 
       - name: Lint with ruff
         run: ruff check src tests

@@ -1,0 +1,258 @@
+"""Unit and integration tests for Person 1 (InSAR & Hydrological DSP)."""
+
+from __future__ import annotations
+
+import zipfile
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from bicaz_lifeline.contracts import validate_slope_hazards
+from bicaz_lifeline.insar_hydro.egms import (
+    EGMSQualityConfig,
+    compute_egms_tiles_for_bbox,
+    epsg3035_to_wgs84,
+    load_egms_points,
+    quality_filter_egms,
+    wgs84_to_epsg3035,
+)
+from bicaz_lifeline.insar_hydro.era5 import align_rainfall_to_revisits, summarize_era5_hydrology
+from bicaz_lifeline.insar_hydro.feasibility import (
+    evaluate_bicaz_feasibility,
+    write_feasibility_report,
+)
+from bicaz_lifeline.insar_hydro.models import (
+    aggregate_by_slope_unit,
+    build_slope_hazards_table,
+    compute_model_b_velocity,
+    compute_model_c_changepoints,
+    compute_model_d_hydro_wtc,
+)
+from bicaz_lifeline.insar_hydro.viz import (
+    plot_dual_axis_displacement_rainfall,
+    plot_egms_point_map,
+    plot_era5_hydrology_overview,
+    plot_wtc_scalogram,
+)
+
+
+def _make_synthetic_era5(start: str = "2020-01-01", end: str = "2024-12-31") -> pd.DataFrame:
+    dates = pd.date_range(start, end, freq="D", name="date")
+    t = np.arange(len(dates), dtype=float)
+    # Seasonal storm peaks + intermittent spikes
+    precip = np.maximum(0.0, 2.5 + 3.0 * np.sin(2.0 * np.pi * t / 365.25))
+    precip[(t % 45) < 4] += 18.0
+    sm1 = 0.28 + 0.06 * np.sin(2.0 * np.pi * (t - 20.0) / 365.25)
+    sm2 = 0.30 + 0.04 * np.sin(2.0 * np.pi * (t - 35.0) / 365.25)
+    return pd.DataFrame(
+        {
+            "precip_mm": precip,
+            "soil_moisture_l1": sm1,
+            "soil_moisture_l2": sm2,
+            "soil_moisture_l3": sm2,
+        },
+        index=dates,
+    )
+
+
+def test_epsg3035_roundtrip_and_bicaz_tiles() -> None:
+    lons = np.array([25.85, 26.035, 26.20])
+    lats = np.array([46.88, 47.025, 47.18])
+    e_vals, n_vals = wgs84_to_epsg3035(lons, lats)
+    lon_back, lat_back = epsg3035_to_wgs84(e_vals, n_vals)
+
+    assert np.max(np.abs(lon_back - lons)) < 1e-6
+    assert np.max(np.abs(lat_back - lats)) < 1e-6
+
+    tiles = compute_egms_tiles_for_bbox((25.85, 46.88, 26.20, 47.18))
+    assert tiles == ["E55N27", "E55N28"]
+
+
+def test_load_egms_csv_zip_clip_and_qa_filter(tmp_path: Path) -> None:
+    dates = pd.date_range("2020-01-04", "2024-12-20", freq="12D")
+    date_cols = [d.strftime("%Y%m%d") for d in dates]
+
+    e_in, n_in = wgs84_to_epsg3035(np.array([26.02, 26.05, 24.50]), np.array([47.01, 47.03, 46.0]))
+    rows = []
+    specs = [
+        ("P_GOOD", e_in[0], n_in[0], 0.85, 1.8),
+        ("P_LOW_COH", e_in[1], n_in[1], 0.45, 2.0),
+        ("P_OUT_AOI", e_in[2], n_in[2], 0.92, 1.0),
+    ]
+    for pid, e_v, n_v, coh, rmse in specs:
+        row = {
+            "pid": pid,
+            "easting": e_v,
+            "northing": n_v,
+            "mean_velocity": -6.5,
+            "temporal_coherence": coh,
+            "rmse": rmse,
+        }
+        for i, dc in enumerate(date_cols):
+            row[dc] = -0.2 * i
+        rows.append(row)
+
+    df = pd.DataFrame(rows)
+    csv_path = tmp_path / "EGMS_L2b_E55N27.csv"
+    df.to_csv(csv_path, index=False)
+
+    zip_path = tmp_path / "EGMS_L3_UD_E55N27.zip"
+    df_l3 = df.drop(columns=["temporal_coherence"]).copy()
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("inner_l3.csv", df_l3.to_csv(index=False))
+
+    bbox = (25.85, 46.88, 26.20, 47.18)
+    loaded_l2b = load_egms_points(csv_path, bbox_wgs84=bbox, chunksize=2)
+    assert set(loaded_l2b["pid"]) == {"P_GOOD", "P_LOW_COH"}
+
+    qa = EGMSQualityConfig(min_coherence=0.70, min_valid_epochs=100, max_rmse_mm=5.0)
+    filt_l2b = quality_filter_egms(loaded_l2b, qa=qa)
+    assert list(filt_l2b["pid"]) == ["P_GOOD"]
+
+    # L3 Ortho lacks temporal_coherence column -> should not crash or drop valid points
+    loaded_l3 = load_egms_points(zip_path, bbox_wgs84=bbox, chunksize=2)
+    assert loaded_l3["product"].iloc[0] == "L3_VERTICAL"
+    filt_l3 = quality_filter_egms(loaded_l3, qa=qa)
+    assert set(filt_l3["pid"]) == {"P_GOOD", "P_LOW_COH"}
+
+
+def test_align_rainfall_causal_windows() -> None:
+    dates = pd.date_range("2022-01-01", "2022-01-31", freq="D")
+    precip = np.arange(1, len(dates) + 1, dtype=float)
+    era5 = pd.DataFrame(
+        {
+            "precip_mm": precip,
+            "soil_moisture_l1": np.full(len(dates), 0.30),
+            "soil_moisture_l2": np.full(len(dates), 0.32),
+        },
+        index=dates,
+    )
+    revisits = pd.DatetimeIndex(["2022-01-10", "2022-01-22"])
+    aligned = align_rainfall_to_revisits(era5, revisits, windows_days=(7, 14))
+
+    # Jan 4..10 => values 4+5+6+7+8+9+10 = 49 (no future leakage from Jan 11+)
+    assert np.isclose(aligned.loc[pd.Timestamp("2022-01-10"), "rain_cum_7d"], 49.0)
+    # Inter-acquisition Jan 11..22 => sum(11..22) = 12 * 33 / 2 = 198
+    assert np.isclose(aligned.loc[pd.Timestamp("2022-01-22"), "rain_since_prev_s1"], 198.0)
+
+
+def test_models_b_c_d_recovery_and_contract_validation(tmp_path: Path) -> None:
+    era5 = _make_synthetic_era5("2020-01-01", "2024-12-31")
+    s1_dates = pd.date_range("2020-01-04", "2024-12-26", freq="6D", name="date")
+    t_yr = (s1_dates - s1_dates[0]).days.to_numpy(dtype=float) / 365.25
+
+    aligned = align_rainfall_to_revisits(era5, s1_dates, windows_days=(7, 14, 30, 60))
+    rain_30 = aligned["rain_cum_30d"].to_numpy(dtype=float)
+    rain_lag18 = np.roll(rain_30, 3)
+    rain_lag18[:3] = rain_30[0]
+
+    # Build 3 slopes directly via slope_ts:
+    # 1. SU_LIN: pure -12.0 mm/yr linear trend
+    # 2. SU_ACC: -2.0 mm/yr until t=2.5yr (~2022-07-04), then -18.0 mm/yr + lagged rainfall pulses
+    # 3. SU_NOISE: zero-mean uncorrelated noise
+    rng = np.random.default_rng(7)
+    cp_true_yr = 2.5
+    rain_excess = np.maximum(rain_lag18 - np.percentile(rain_lag18, 55), 0.0)
+    hydro_pulse = np.cumsum(rain_excess) * (6.0 / 365.25) / 25.0
+
+    y_lin = -12.0 * t_yr + rng.normal(0.0, 0.25, size=len(t_yr))
+    y_acc = (
+        -2.0 * t_yr
+        - 16.0 * np.maximum(t_yr - cp_true_yr, 0.0)
+        - 2.2 * hydro_pulse
+        + 1.5 * np.sin(2.0 * np.pi * t_yr)
+        + rng.normal(0.0, 0.3, size=len(t_yr))
+    )
+    y_noise = rng.normal(0.0, 0.8, size=len(t_yr))
+
+    slope_ts = pd.DataFrame(
+        {"SU_LIN": y_lin, "SU_ACC": y_acc, "SU_NOISE": y_noise},
+        index=s1_dates,
+    )
+    slope_meta = pd.DataFrame(
+        {
+            "slope_id": ["SU_LIN", "SU_ACC", "SU_NOISE"],
+            "slope_label": ["Linear", "Accelerating Hydro", "Stable Noise"],
+            "n_egms_points": [12, 15, 10],
+            "centroid_lon": [26.05, 26.07, 25.97],
+            "centroid_lat": [47.00, 46.97, 47.10],
+            "H_A": [0.5, 0.8, 0.1],
+        }
+    )
+
+    mod_b = compute_model_b_velocity(slope_ts).set_index("slope_id")
+    assert abs(mod_b.loc["SU_LIN", "mean_vel_mm_yr"] - (-12.0)) < 0.25
+
+    mod_c, curves = compute_model_c_changepoints(slope_ts)
+    mod_c_idx = mod_c.set_index("slope_id")
+    assert mod_c_idx.loc["SU_ACC", "n_changepoints"] >= 1
+    assert mod_c_idx.loc["SU_ACC", "delta_vel_mm_yr"] < -10.0
+    detected_cp = pd.Timestamp(mod_c_idx.loc["SU_ACC", "changepoint_date"])
+    expected_cp = s1_dates[0] + pd.Timedelta(days=int(cp_true_yr * 365.25))
+    assert abs((detected_cp - expected_cp).days) <= 45
+
+    mod_d, wtc_details = compute_model_d_hydro_wtc(
+        slope_ts, aligned, max_lag_days=90, n_surrogates=20
+    )
+    mod_d_idx = mod_d.set_index("slope_id")
+    assert mod_d_idx.loc["SU_ACC", "max_wtc_coherence"] > 0.65
+    assert mod_d_idx.loc["SU_ACC", "H_D"] > mod_d_idx.loc["SU_NOISE", "H_D"] + 0.15
+
+    hazards = build_slope_hazards_table(
+        slope_meta, mod_b.reset_index(), mod_c, mod_d, allow_null_ha=False
+    )
+    validate_slope_hazards(hazards, allow_null_ha=False)
+
+    # Visualization + report smoke checks
+    pts_df = pd.DataFrame(
+        {
+            "pid": ["P1", "P2", "P3"],
+            "slope_id": ["SU_LIN", "SU_ACC", "SU_NOISE"],
+            "lon": [26.05, 26.07, 25.97],
+            "lat": [47.00, 46.97, 47.10],
+            "mean_velocity": [-12.0, -10.5, 0.2],
+            "temporal_coherence": [0.88, 0.85, 0.92],
+            "rmse": [1.5, 1.8, 0.9],
+        }
+    )
+    map_png = plot_egms_point_map(
+        pts_df, tmp_path / "map.png", html_output_path=tmp_path / "map.html"
+    )
+    dual_png = plot_dual_axis_displacement_rainfall(
+        slope_ts["SU_ACC"],
+        aligned,
+        "SU_ACC Test",
+        tmp_path / "dual.png",
+        model_c_fit=curves["SU_ACC"],
+        model_b_vel=float(mod_b.loc["SU_ACC", "mean_vel_mm_yr"]),
+        changepoint_date=str(mod_c_idx.loc["SU_ACC", "changepoint_date"]),
+    )
+    wtc_png = plot_wtc_scalogram(
+        wtc_details["SU_ACC"], wtc_details["SU_ACC"]["dates"], "WTC Test", tmp_path / "wtc.png"
+    )
+    hydro_png = plot_era5_hydrology_overview(era5, tmp_path / "era5.png")
+
+    era5_sum = summarize_era5_hydrology(era5)
+    qa_sum = {"n_raw_points": 3, "n_filtered_points": 3, "retention_pct": 100.0, "n_epochs": 300}
+    report = write_feasibility_report(
+        evaluate_bicaz_feasibility(qa_sum, hazards, era5_sum, is_synthetic_demo=False),
+        tmp_path / "verdict.md",
+    )
+
+    for artifact in (map_png, tmp_path / "map.html", dual_png, wtc_png, hydro_png, report):
+        assert artifact.exists() and artifact.stat().st_size > 100
+
+
+def test_provisional_slope_aggregation() -> None:
+    dates = pd.date_range("2021-01-01", "2021-06-01", freq="12D")
+    rows = []
+    for i, lon in enumerate([25.97, 26.01, 26.05, 26.09]):
+        row = {"pid": f"PT_{i}", "lon": lon, "lat": 47.10 - 0.04 * i, "rmse": 1.2}
+        for k, d in enumerate(dates):
+            row[d.strftime("%Y%m%d")] = -0.5 * k
+        rows.append(row)
+    pts = pd.DataFrame(rows)
+    meta, ts = aggregate_by_slope_unit(pts)
+    assert len(meta) >= 2
+    assert ts.shape[0] == len(dates)

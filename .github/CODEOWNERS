@@ -1,0 +1,19 @@
+# Replace @person1, @person2, @person3 with real GitHub usernames!
+
+# Shared contracts & project config (all leads)
+/configs/                          @person1 @person2 @person3
+/docs/INTERFACES.md                @person1 @person2 @person3
+/src/bicaz_lifeline/contracts.py   @person1 @person2 @person3
+/src/bicaz_lifeline/config.py      @person1 @person2 @person3
+
+# Person 1 — InSAR & Hydrological Signal Processing (Time-Series & DSP Lead)
+/src/bicaz_lifeline/insar_hydro/   @person1
+/notebooks/01_insar_hydro/         @person1
+
+# Person 2 — Geomorphology, Terrain & Historical Validation (Spatial GIS Lead)
+/src/bicaz_lifeline/geomorph/      @person2
+/notebooks/02_geomorph/            @person2
+
+# Person 3 — Road Network Topology & Population Exposure (Network Science Lead)
+/src/bicaz_lifeline/network/       @person3
+/notebooks/03_network/             @person3

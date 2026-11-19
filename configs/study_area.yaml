@@ -1,0 +1,47 @@
+# Study Area & Global Analysis Configuration
+# Bicaz Lake (Izvorul Muntelui) & DN15 Corridor, Neamț County, Romania
+
+project:
+  name: bicaz-lifeline
+  corridor: DN15 / Bicaz Lake (Izvorul Muntelui)
+
+spatial:
+  # Primary storage CRS (geographic WGS84) and projected analysis CRS (UTM Zone 35N)
+  crs_geographic: EPSG:4326
+  crs_projected: EPSG:32635   # UTM 35N (meters); Stereo 70 (EPSG:3844) also supported if preferred
+  # Core AOI bounding box around Bicaz Lake & DN15 [west, south, east, north] in WGS84
+  # Covers Poiana Largului (NW) -> Ceahlău / Hangu / Buhalnița / Izvorul Alb -> Bicaz Dam (SE)
+  aoi_bbox_wgs84: [25.85, 46.88, 26.20, 47.18]
+  # Extended detour network bounding box for Person 3 (OSMnx graph beyond lake catchment)
+  network_bbox_wgs84: [25.30, 46.60, 26.65, 47.45]
+
+temporal:
+  start_date: "2020-01-01"
+  end_date: "2025-12-31"
+
+# Person 1 defaults (InSAR & Hydrological DSP)
+insar_hydro:
+  egms_products:
+    - L2B_LOS
+    - L3_VERTICAL
+    - L3_EAST_WEST
+  qa:
+    min_coherence: 0.70
+    min_valid_epochs: 100
+    max_rmse_mm: 5.0
+  era5_variables:
+    - total_precipitation
+    - volumetric_soil_water_layer_1
+    - volumetric_soil_water_layer_2
+  cumulative_rain_windows_days: [7, 14, 30, 60, 90]
+  max_lag_days: 90
+
+# Person 2 placeholders (Spatial GIS — customize freely)
+geomorph:
+  dem_source: "Copernicus DEM GLO-30"
+  uncertainty_categories: ["direct", "probable", "indirect_or_uncertain"]
+
+# Person 3 placeholders (Network Science — customize freely)
+network:
+  population_source: "GHSL GHS-POP"
+  corridor_ref: "DN15"

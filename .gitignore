@@ -1,0 +1,64 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Jupyter
+.ipynb_checkpoints/
+*/.ipynb_checkpoints/
+
+# Environment & credentials (NEVER commit API keys!)
+.env
+.env.local
+.cdsapirc
+
+# Large geospatial & tabular data (keep directory structure via .gitkeep)
+data/raw/**
+!data/raw/**/
+!data/raw/**/.gitkeep
+data/interim/**
+!data/interim/**/
+!data/interim/**/.gitkeep
+data/processed/**
+!data/processed/**/
+!data/processed/**/.gitkeep
+data/shared/**
+!data/shared/**/
+!data/shared/**/.gitkeep
+
+# Generated outputs (track selectively if desired with `git add -f`)
+outputs/figures/*
+!outputs/figures/.gitkeep
+outputs/maps/*
+!outputs/maps/.gitkeep
+outputs/reports/*
+!outputs/reports/.gitkeep
+
+# Common GIS / raster temp files
+*.tif
+*.tiff
+*.nc
+*.grib
+*.gpkg-shm
+*.gpkg-wal
+*.cpg
+*.dbf
+*.prj
+*.shp
+*.shx
+*.qgz~
+
+# OS / Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

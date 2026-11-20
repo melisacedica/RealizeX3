@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "p1/**", "p2/**", "p3/**", "shared/**"]
   pull_request:
     branches: [main]
 
@@ -16,14 +16,13 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v4
 
-      - name: Set up Python
-        run: uv python install 3.11
-
-      - name: Install base & dev dependencies
-        run: uv pip install --system -e ".[dev]"
+      - name: Create Python 3.11 venv & install dependencies
+        run: |
+          uv venv --python 3.11 .venv
+          uv pip install --python .venv/bin/python -e ".[dev]"
 
       - name: Lint with ruff
-        run: ruff check src tests
+        run: .venv/bin/ruff check src tests
 
       - name: Run unit & contract tests
-        run: pytest -v
+        run: .venv/bin/pytest -v

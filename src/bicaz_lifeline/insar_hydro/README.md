@@ -1,7 +1,8 @@
 # Person 1 — InSAR & Hydrological Signal Processing (`insar_hydro`)
 
 **Role**: Time-Series & DSP Lead  
-**Focus**: All 1D temporal signals — Sentinel-1 EGMS displacement + ERA5-Land rainfall and soil moisture (2020–2025) around Bicaz Lake & DN15.
+**Focus**: All 1D temporal signals — Sentinel-1 EGMS displacement + ERA5-Land rainfall and soil moisture (2020–2025) around Bicaz Lake & DN15.  
+**Deep-Dive Guide**: See [`docs/PERSON1_TUTORIAL.md`](../../../docs/PERSON1_TUTORIAL.md) for the full physics, math (Models B/C/D & WTC), and code walkthrough.
 
 ## Modules
 

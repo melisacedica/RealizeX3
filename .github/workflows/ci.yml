@@ -19,7 +19,7 @@ jobs:
       - name: Create Python 3.11 venv & install dependencies
         run: |
           uv venv --python 3.11 .venv
-          uv pip install --python .venv/bin/python -e ".[dev]" scipy matplotlib requests
+          uv pip install --python .venv/bin/python -e ".[dev]"
 
       - name: Lint with ruff
         run: .venv/bin/ruff check src tests

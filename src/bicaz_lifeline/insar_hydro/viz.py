@@ -7,13 +7,12 @@ from pathlib import Path
 from typing import Any
 
 import matplotlib
-
-matplotlib.use("Agg")
-
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+
+plt.switch_backend("Agg")
 
 # Approximate DN15 / Bicaz Lake corridor trace & key landmarks (WGS84 lon, lat)
 _DN15_CORRIDOR = np.array(

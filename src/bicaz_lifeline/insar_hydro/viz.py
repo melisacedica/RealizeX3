@@ -62,9 +62,17 @@ def _add_watermark(ax: Any, watermark: str | None, fontsize: int = 18) -> None:
     )
 
 
-def _velocity_to_hex(vel: float, vlim: float) -> str:
-    cmap = matplotlib.colormaps["RdBu_r"]
-    norm_v = float(np.clip((vel + vlim) / (2.0 * vlim), 0.0, 1.0))
+def _velocity_to_hex(
+    vel: float,
+    vlim: float,
+    cmap_name: str = "RdBu_r",
+    sequential: bool = False,
+) -> str:
+    cmap = matplotlib.colormaps[cmap_name]
+    if sequential:
+        norm_v = float(np.clip(vel / max(vlim, 1e-6), 0.0, 1.0))
+    else:
+        norm_v = float(np.clip((vel + vlim) / (2.0 * max(vlim, 1e-6)), 0.0, 1.0))
     r, g, b, _ = cmap(norm_v)
     return f"#{int(r * 255):02x}{int(g * 255):02x}{int(b * 255):02x}"
 
@@ -75,12 +83,31 @@ def _write_leaflet_map(
     vlim: float,
     title: str,
     watermark: str | None,
+    vel_col: str = "mean_velocity",
+    cmap_name: str = "RdBu_r",
+    sequential: bool = False,
 ) -> Path:
+    work = df.copy()
+    vel_series = (
+        pd.to_numeric(work[vel_col], errors="coerce").fillna(0.0)
+        if vel_col in work.columns
+        else pd.Series(0.0, index=work.index)
+    )
+    work["_plot_vel"] = vel_series
+    if len(work) > 3000:
+        active = work.loc[vel_series.abs() >= 3.0]
+        quiet = work.loc[vel_series.abs() < 3.0]
+        keep_n = max(500, 3000 - len(active))
+        step = max(1, len(quiet) // keep_n)
+        work = pd.concat([quiet.iloc[::step], active], ignore_index=True)
+
     records = []
-    for _, row in df.head(5000).iterrows():
-        vel = float(row.get("mean_velocity", 0.0))
+    for _, row in work.iterrows():
+        vel = float(row["_plot_vel"])
         coh = row.get("temporal_coherence", np.nan)
         rmse = row.get("rmse", np.nan)
+        vu = row.get("vel_u", np.nan)
+        ve = row.get("vel_e", np.nan)
         records.append(
             {
                 "pid": str(row.get("pid", "")),
@@ -88,9 +115,11 @@ def _write_leaflet_map(
                 "lat": round(float(row["lat"]), 6),
                 "lon": round(float(row["lon"]), 6),
                 "vel": round(vel, 2),
+                "vel_u": round(float(vu), 2) if pd.notna(vu) else None,
+                "vel_e": round(float(ve), 2) if pd.notna(ve) else None,
                 "coh": round(float(coh), 3) if pd.notna(coh) else None,
                 "rmse": round(float(rmse), 2) if pd.notna(rmse) else None,
-                "color": _velocity_to_hex(vel, vlim),
+                "color": _velocity_to_hex(vel, vlim, cmap_name=cmap_name, sequential=sequential),
             }
         )
 
@@ -117,7 +146,9 @@ def _write_leaflet_map(
   </style>
 </head>
 <body>
-  <div id="header"><strong>{title}</strong> — {len(df)} QA-filtered EGMS scatterers</div>
+  <div id="header">
+    <strong>{title}</strong> — {len(df):,} QA-filtered EGMS points (showing {len(records):,})
+  </div>
   {banner}
   <div id="map"></div>
   <script>
@@ -127,11 +158,15 @@ def _write_leaflet_map(
     }}).addTo(map);
     const pts = {json.dumps(records)};
     pts.forEach(p => {{
+      const ue = (p.vel_u !== null && p.vel_e !== null)
+        ? `<br/>Vert (U): ${{p.vel_u}} | East-West (E): ${{p.vel_e}} mm/yr` : '';
       L.circleMarker([p.lat, p.lon], {{
-        radius: 5, color: '#1e293b', weight: 0.7, fillColor: p.color, fillOpacity: 0.85
+        radius: Math.abs(p.vel) >= 5 ? 6 : 4,
+        color: '#1e293b', weight: Math.abs(p.vel) >= 5 ? 1.0 : 0.4,
+        fillColor: p.color, fillOpacity: Math.abs(p.vel) >= 5 ? 0.95 : 0.72
       }}).bindPopup(
         `<b>${{p.pid}}</b><br/>Slope: ${{p.slope_id}}<br/>` +
-        `Velocity: ${{p.vel}} mm/yr<br/>Coherence: ${{p.coh ?? 'N/A'}}<br/>` +
+        `Velocity: ${{p.vel}} mm/yr${{ue}}<br/>Coherence: ${{p.coh ?? 'N/A'}}<br/>` +
         `RMSE: ${{p.rmse ?? 'N/A'}} mm`
       ).addTo(map);
     }});
@@ -150,6 +185,10 @@ def plot_egms_point_map(
     title: str = "Bicaz Lake & DN15 — Sentinel-1 EGMS Scatterer Mean Velocity",
     watermark: str | None = None,
     html_output_path: Path | str | None = None,
+    vel_col: str = "mean_velocity",
+    cmap: str | None = None,
+    cbar_label: str | None = None,
+    hotspots_df: pd.DataFrame | None = None,
 ) -> Path:
     """Render EGMS spatial coverage and velocity map around Bicaz Lake & DN15."""
     out = Path(output_path)
@@ -157,14 +196,22 @@ def plot_egms_point_map(
 
     df = egms_points.dropna(subset=["lon", "lat"]).copy()
     vel = (
-        pd.to_numeric(df["mean_velocity"], errors="coerce").fillna(0.0)
-        if "mean_velocity" in df.columns
+        pd.to_numeric(df[vel_col], errors="coerce").fillna(0.0)
+        if vel_col in df.columns
         else pd.Series(0.0, index=df.index)
     )
-    vlim = max(12.0, float(np.percentile(np.abs(vel), 95)) if len(vel) else 15.0)
-    vlim = float(np.ceil(vlim / 2.0) * 2.0)
+    df["_plot_vel"] = vel
+    df["_abs_vel"] = vel.abs()
+    df = df.sort_values("_abs_vel", ascending=True).reset_index(drop=True)
 
-    fig, ax = plt.subplots(figsize=(9.5, 8.2), dpi=160)
+    sequential = vel_col == "vel_2d"
+    cmap_name = cmap or ("YlOrRd" if sequential else "RdBu_r")
+    vlim = max(10.0, float(np.percentile(df["_abs_vel"], 99)) if len(df) else 15.0)
+    vlim = float(np.ceil(vlim / 2.0) * 2.0)
+    vmin = 0.0 if sequential else -vlim
+    vmax = vlim
+
+    fig, ax = plt.subplots(figsize=(9.8, 8.2), dpi=160)
     ax.set_facecolor("#f4f6f8")
 
     # DN15 reference trace
@@ -179,21 +226,58 @@ def plot_egms_point_map(
         zorder=2,
     )
 
+    marker_sz = 12 if len(df) > 500 else 32
+    edge_w = 0.0 if len(df) > 1000 else 0.35
     sc = ax.scatter(
         df["lon"],
         df["lat"],
-        c=vel,
-        cmap="RdBu_r",
-        vmin=-vlim,
-        vmax=vlim,
-        s=32,
+        c=df["_plot_vel"],
+        cmap=cmap_name,
+        vmin=vmin,
+        vmax=vmax,
+        s=marker_sz,
         edgecolors="#1e293b",
-        linewidths=0.35,
-        alpha=0.9,
+        linewidths=edge_w,
+        alpha=0.88,
         zorder=4,
     )
     cbar = fig.colorbar(sc, ax=ax, shrink=0.82, pad=0.02)
-    cbar.set_label("Mean Velocity (mm/yr; negative = away/downslope)", fontsize=10)
+    cbar.set_label(
+        cbar_label or "Mean Velocity (mm/yr; negative = away/downslope)",
+        fontsize=10,
+    )
+
+    if hotspots_df is not None and not hotspots_df.empty:
+        hs_rows = hotspots_df[hotspots_df["slope_id"].astype(str).str.startswith("SU_HS_")].head(6)
+        if not hs_rows.empty:
+            ax.scatter(
+                hs_rows["centroid_lon"],
+                hs_rows["centroid_lat"],
+                s=170,
+                facecolors="none",
+                edgecolors="#111827",
+                linewidths=1.8,
+                label="Active Deformation Hotspots",
+                zorder=7,
+            )
+            for _, hr in hs_rows.iterrows():
+                tag = str(hr["slope_id"]).replace("SU_", "")
+                ax.annotate(
+                    tag,
+                    (float(hr["centroid_lon"]), float(hr["centroid_lat"])),
+                    xytext=(6, -10),
+                    textcoords="offset points",
+                    fontsize=8,
+                    fontweight="bold",
+                    color="#7f1d1d",
+                    bbox={
+                        "boxstyle": "round,pad=0.18",
+                        "fc": "#fef3c7",
+                        "ec": "#b45309",
+                        "alpha": 0.9,
+                    },
+                    zorder=8,
+                )
 
     for name, lx, ly in _BICAZ_LANDMARKS:
         ax.scatter([lx], [ly], marker="^", s=55, color="#0f172a", zorder=5)
@@ -206,7 +290,7 @@ def plot_egms_point_map(
             fontsize=8.5,
             fontweight="bold",
             color="#0f172a",
-            bbox={"boxstyle": "round,pad=0.2", "fc": "white", "alpha": 0.78, "ec": "none"},
+            bbox={"boxstyle": "round,pad=0.2", "fc": "white", "alpha": 0.82, "ec": "none"},
             zorder=6,
         )
 
@@ -215,9 +299,13 @@ def plot_egms_point_map(
         if "temporal_coherence" in df.columns and df["temporal_coherence"].notna().any()
         else np.nan
     )
+    n_active = int((df["_abs_vel"] >= 5.0).sum())
     stats_lines = [
         f"QA-filtered points: {len(df):,}",
-        f"Velocity range: [{vel.min():.1f}, {vel.max():.1f}] mm/yr" if len(vel) else "Empty",
+        f"Active (|v| >= 5 mm/yr): {n_active:,}",
+        f"Range: [{df['_plot_vel'].min():.1f}, {df['_plot_vel'].max():.1f}] mm/yr"
+        if len(df)
+        else "Empty",
     ]
     if np.isfinite(coh_med):
         stats_lines.append(f"Median coherence: {coh_med:.2f}")
@@ -244,7 +332,16 @@ def plot_egms_point_map(
     plt.close(fig)
 
     if html_output_path is not None:
-        _write_leaflet_map(df, Path(html_output_path), vlim, title, watermark)
+        _write_leaflet_map(
+            df,
+            Path(html_output_path),
+            vlim,
+            title,
+            watermark,
+            vel_col=vel_col,
+            cmap_name=cmap_name,
+            sequential=sequential,
+        )
 
     return out
 

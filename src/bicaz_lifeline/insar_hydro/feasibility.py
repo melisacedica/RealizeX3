@@ -14,6 +14,7 @@ def evaluate_bicaz_feasibility(
     era5_summary: dict[str, Any],
     recommended_tiles: list[str] | None = None,
     is_synthetic_demo: bool = False,
+    products_present: list[str] | None = None,
 ) -> dict[str, Any]:
     """Evaluate spatial/temporal InSAR coverage and hydro-deformation detectability."""
     n_pts = int(qa_summary.get("n_filtered_points") or 0)
@@ -76,6 +77,7 @@ def evaluate_bicaz_feasibility(
         "verdict": verdict,
         "rationale": rationale,
         "is_synthetic_demo": is_synthetic_demo,
+        "products_present": products_present or [],
         "criteria": criteria,
         "qa_summary": qa_summary,
         "era5_summary": era5_summary,
@@ -142,6 +144,10 @@ def write_feasibility_report(
         lines.append(f"| {ep['end_date']} | {ep['rain_30d_mm']:.1f} | {sm_str} |")
 
     egms_note = " *(Synthetic Demo Scatterers)*" if assessment["is_synthetic_demo"] else ""
+    prods = assessment.get("products_present") or []
+    prod_str = ", ".join(f"`{p}`" for p in prods) if prods else "`L2B_LOS`"
+    coh_val = qa.get("median_coherence")
+    coh_str = str(coh_val) if coh_val is not None else "N/A (L3 Ortho uses `rmse_ts`)"
     lines.extend(
         [
             "",
@@ -151,6 +157,7 @@ def write_feasibility_report(
             "",
             "| Metric | Value |",
             "| :--- | :--- |",
+            f"| EGMS product(s) analyzed | {prod_str} |",
             f"| Raw scatterers in AOI | {qa.get('n_raw_points')} |",
             (
                 f"| QA-filtered scatterers | {qa.get('n_filtered_points')} "
@@ -161,16 +168,16 @@ def write_feasibility_report(
             f"| Acquisition epochs | {qa.get('n_epochs')} ({qa.get('start_date')} → "
             f"{qa.get('end_date')}) |",
             f"| Median revisit interval | {qa.get('median_revisit_days')} days |",
-            f"| Median temporal coherence | {qa.get('median_coherence')} |",
+            f"| Median temporal coherence | {coh_str} |",
             f"| Median model RMSE | {qa.get('median_rmse_mm')} mm |",
             "",
             "---",
             "",
             f"## 3. Slope-Unit Hazard Scoring Preview (Models B, C, D){egms_note}",
             "",
-            "| `slope_id` | Pts | Mean Vel (mm/yr) | Changepoint | ΔVel (mm/yr) | "
+            "| `slope_id` | Locality | Pts | Mean Vel (mm/yr) | Changepoint | ΔVel (mm/yr) | "
             "Peak WTC | Lag (d) | `H_B` | `H_C` | `H_D` |",
-            "| :--- | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+            "| :--- | :--- | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: |",
         ]
     )
 
@@ -178,21 +185,17 @@ def write_feasibility_report(
         cp_raw = row.get("changepoint_date")
         cp = str(cp_raw) if pd.notna(cp_raw) else "—"
         dv = row.get("delta_vel_mm_yr", 0.0)
+        loc = str(row.get("slope_label") or row["slope_id"])
         lines.append(
-            f"| `{row['slope_id']}` | {int(row['n_egms_points'])} | "
+            f"| `{row['slope_id']}` | {loc} | {int(row['n_egms_points'])} | "
             f"{row['mean_vel_mm_yr']:+.2f} | {cp} | {dv:+.2f} | "
             f"{row['max_wtc_coherence']:.3f} | {row['dominant_lag_days']:.1f} | "
             f"{row['H_B']:.3f} | {row['H_C']:.3f} | {row['H_D']:.3f} |"
         )
 
-    lines.extend(
-        [
-            "",
-            "---",
-            "",
-            "## 4. Real EGMS Download & Execution Checklist",
-            "",
-            f"1. Log in to [EGMS Explorer](https://egms.land.copernicus.eu/) with your EU Login.",
+    if assessment["is_synthetic_demo"]:
+        checklist = [
+            "1. Log in to [EGMS Explorer](https://egms.land.copernicus.eu/) with your EU Login.",
             f"2. Download **Level 2B (Calibrated LOS)** and/or **Level 3 (Ortho UD/EW)** "
             f"for 100 km tile(s): {tiles}.",
             "3. Save the downloaded `.csv`, `.csv.gz`, or `.zip` files into `data/raw/egms/`.",
@@ -200,12 +203,26 @@ def write_feasibility_report(
             "   ```bash",
             "   .venv/bin/python -m bicaz_lifeline.insar_hydro.cli",
             "   ```",
-            "5. Once Person 2 delivers `data/shared/slope_units.gpkg`, re-run with "
-            "`--slope-units data/shared/slope_units.gpkg` to publish "
-            "`data/shared/slope_hazards.*`.",
-            "",
         ]
-    )
+    else:
+        has_l2b = "L2B_LOS" in prods
+        l2b_note = (
+            "Level 2B (LOS) is already included."
+            if has_l2b
+            else (
+                "Optional enhancement: add **EGMS Level 2B (Calibrated LOS)** tiles for "
+                f"{tiles} into `data/raw/egms/` for finer ~20 m scatterer density along DN15 "
+                "road cuts."
+            )
+        )
+        checklist = [
+            f"- {l2b_note}",
+            "- Once Person 2 delivers `data/shared/slope_units.gpkg`, re-run with "
+            "`--slope-units data/shared/slope_units.gpkg` so `data/shared/slope_hazards.*` "
+            "aligns 1:1 with Person 2's hillslope polygons.",
+        ]
+
+    lines.extend(["", "---", "", "## 4. Next Steps & Recommendations", "", *checklist, ""])
 
     out.write_text("\n".join(lines), encoding="utf-8")
     return out

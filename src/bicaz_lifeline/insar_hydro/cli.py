@@ -11,10 +11,11 @@ from bicaz_lifeline.config import ProjectPaths, load_config
 from bicaz_lifeline.contracts import SharedArtifacts
 from bicaz_lifeline.insar_hydro.egms import (
     EGMSQualityConfig,
+    combine_l3_vertical_east_west,
     compute_egms_tiles_for_bbox,
     discover_egms_files,
     generate_demo_egms_dataset,
-    load_egms_points,
+    load_egms_by_product,
     quality_filter_egms,
     summarize_egms_qa,
 )
@@ -100,15 +101,52 @@ def run_pipeline(
     real_files = discover_egms_files(egms_root)
     tiles = compute_egms_tiles_for_bbox(bbox)
 
+    extra_maps: list[tuple[str, pd.DataFrame, str, str, str]] = []
+    products_present: list[str] = []
+
     if real_files:
-        print(f"[Person 1] Loading {len(real_files)} real EGMS file(s) from {egms_root}...")
-        raw_egms = load_egms_points(egms_root, bbox_wgs84=bbox)
+        print(f"[Person 1] Loading EGMS files from {egms_root} (tiles {tiles})...")
+        raw_by_prod = load_egms_by_product(egms_root, bbox_wgs84=bbox)
+        filt_by_prod = {
+            prod: quality_filter_egms(df_p, qa=qa_cfg) for prod, df_p in raw_by_prod.items()
+        }
+        products_present = sorted(filt_by_prod.keys())
         is_demo = False
+
+        if "L3_VERTICAL" in filt_by_prod and "L3_EAST_WEST" in filt_by_prod:
+            raw_egms = raw_by_prod["L3_VERTICAL"]
+            filt_u = filt_by_prod["L3_VERTICAL"]
+            filt_e = filt_by_prod["L3_EAST_WEST"]
+            filt_egms = combine_l3_vertical_east_west(filt_u, filt_e)
+            extra_maps.append(
+                (
+                    "egms_l3_vertical_map",
+                    filt_u,
+                    "p1_egms_l3_vertical_map.png",
+                    "Bicaz Lake & DN15 — EGMS L3 Vertical Velocity (Up/Down, mm/yr)",
+                    "Vertical Velocity (mm/yr; +Up / -Down)",
+                )
+            )
+            extra_maps.append(
+                (
+                    "egms_l3_eastwest_map",
+                    filt_e,
+                    "p1_egms_l3_eastwest_map.png",
+                    "Bicaz Lake & DN15 — EGMS L3 East-West Velocity (+East / -West, mm/yr)",
+                    "East-West Velocity (mm/yr; +East / -West)",
+                )
+            )
+        else:
+            primary_prod = "L2B_LOS" if "L2B_LOS" in filt_by_prod else products_present[0]
+            raw_egms = raw_by_prod[primary_prod]
+            filt_egms = filt_by_prod[primary_prod]
     elif demo:
         print(
             "[Person 1] No real EGMS files found; running watermarked synthetic demo + real ERA5."
         )
         raw_egms = generate_demo_egms_dataset(era5_daily, start_date=start_date, end_date=end_date)
+        filt_egms = quality_filter_egms(raw_egms, qa=qa_cfg)
+        products_present = ["SYNTHETIC_DEMO_L2B"]
         is_demo = True
     else:
         raise FileNotFoundError(
@@ -116,7 +154,6 @@ def run_pipeline(
             "https://egms.land.copernicus.eu/ or pass --demo to test with synthetic InSAR signals."
         )
 
-    filt_egms = quality_filter_egms(raw_egms, qa=qa_cfg)
     qa_summary = summarize_egms_qa(raw_egms, filt_egms, bbox_wgs84=bbox)
 
     su_arg: Path | None = None
@@ -142,15 +179,36 @@ def run_pipeline(
 
     map_png = paths.maps / f"p1_egms_point_map{sfx}.png"
     map_html = paths.maps / f"p1_egms_point_map{sfx}.html"
+    use_2d = "vel_2d" in filt_egms.columns
     plot_egms_point_map(
         filt_egms,
         map_png,
-        title="Bicaz Lake & DN15 — Sentinel-1 EGMS Mean Velocity",
+        title=(
+            "Bicaz Lake & DN15 — Sentinel-1 EGMS L3 2D Deformation Speed"
+            if use_2d
+            else "Bicaz Lake & DN15 — Sentinel-1 EGMS Mean Velocity"
+        ),
         watermark=watermark,
         html_output_path=map_html,
+        vel_col="vel_2d" if use_2d else "mean_velocity",
+        cbar_label=(
+            "2D Deformation Speed √(U² + E²) (mm/yr)" if use_2d else None
+        ),
+        hotspots_df=hazards_df,
     )
     outputs["egms_map_png"] = map_png
     outputs["egms_map_html"] = map_html
+
+    for key, comp_df, fname, comp_title, comp_cbar in extra_maps:
+        comp_path = paths.maps / fname
+        plot_egms_point_map(
+            comp_df,
+            comp_path,
+            title=comp_title,
+            cbar_label=comp_cbar,
+            hotspots_df=hazards_df,
+        )
+        outputs[key] = comp_path
 
     # Select up to 5 slopes ordered by Model D score for dual-axis plots & top 3 for WTC
     for idx, row in hazards_df.head(5).iterrows():
@@ -193,7 +251,12 @@ def run_pipeline(
         _save_table(hazards_df, shared.slope_hazards, paths.shared / "slope_hazards.csv")
 
     assessment = evaluate_bicaz_feasibility(
-        qa_summary, hazards_df, era5_summary, recommended_tiles=tiles, is_synthetic_demo=is_demo
+        qa_summary,
+        hazards_df,
+        era5_summary,
+        recommended_tiles=tiles,
+        is_synthetic_demo=is_demo,
+        products_present=products_present,
     )
     report_path = write_feasibility_report(
         assessment, paths.reports / "p1_bicaz_feasibility_verdict.md"

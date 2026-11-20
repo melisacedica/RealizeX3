@@ -12,7 +12,7 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 
-EGMSProduct = Literal["L2B_LOS", "L3_VERTICAL", "L3_EAST_WEST"]
+EGMSProduct = Literal["L2B_LOS", "L3_VERTICAL", "L3_EAST_WEST", "L3_COMBINED_2D"]
 
 # GRS80 / EPSG:3035 (ETRS89-LAEA) constants
 _GRS80_A = 6378137.0
@@ -25,6 +25,7 @@ _LAEA_FE = 4321000.0
 _LAEA_FN = 3210000.0
 
 _EPOCH_COL_RE = re.compile(r"^(?:D)?((?:19|20)\d{2})-?(\d{2})-?(\d{2})$")
+_TILE_ID_RE = re.compile(r"(E\d{2}N\d{2})", re.IGNORECASE)
 _SUPPORTED_SUFFIXES = (".csv", ".csv.gz", ".gz", ".zip", ".parquet")
 
 
@@ -186,13 +187,29 @@ def discover_egms_files(egms_dir: Path | str) -> list[Path]:
 
 def _infer_product_from_name(path: Path, default: EGMSProduct) -> EGMSProduct:
     upper = path.name.upper()
-    if "_UD_" in upper or "VERTICAL" in upper:
+    if "_UD_" in upper or "_U_" in upper or "VERTICAL" in upper:
         return "L3_VERTICAL"
-    if "_EW_" in upper or "EAST_WEST" in upper or "EASTWEST" in upper:
+    if "_EW_" in upper or "_E_" in upper or "EAST_WEST" in upper or "EASTWEST" in upper:
         return "L3_EAST_WEST"
     if "_L2B_" in upper or "LOS" in upper:
         return "L2B_LOS"
     return default
+
+
+def _filter_files_for_bbox(
+    files: list[Path],
+    bbox_wgs84: tuple[float, float, float, float] | None,
+) -> list[Path]:
+    """Skip 100 km tile files whose filename tile ID cannot intersect ``bbox_wgs84``."""
+    if bbox_wgs84 is None or len(files) <= 1:
+        return files
+    valid_tiles = set(compute_egms_tiles_for_bbox(bbox_wgs84))
+    kept: list[Path] = []
+    for p in files:
+        m = _TILE_ID_RE.search(p.name)
+        if m is None or m.group(1).upper() in valid_tiles:
+            kept.append(p)
+    return kept
 
 
 def _standardize_columns(df: pd.DataFrame, product: EGMSProduct) -> pd.DataFrame:
@@ -201,6 +218,8 @@ def _standardize_columns(df: pd.DataFrame, product: EGMSProduct) -> pd.DataFrame
         "longitude": "lon",
         "mean_vel": "mean_velocity",
         "vel": "mean_velocity",
+        "rmse_ts": "rmse",
+        "height_ortho": "height",
         "coherence": "temporal_coherence",
         "temp_coherence": "temporal_coherence",
     }
@@ -346,6 +365,8 @@ def load_egms_points(
         raise FileNotFoundError(f"EGMS path does not exist: {target}")
 
     files = discover_egms_files(target) if target.is_dir() else [target]
+    if target.is_dir():
+        files = _filter_files_for_bbox(files, bbox_wgs84)
     if not files:
         tiles = compute_egms_tiles_for_bbox(bbox_wgs84) if bbox_wgs84 else ["E55N27", "E55N28"]
         raise FileNotFoundError(
@@ -363,6 +384,112 @@ def load_egms_points(
     if not parts:
         return pd.DataFrame()
     return pd.concat(parts, ignore_index=True)
+
+
+def load_egms_by_product(
+    path: Path | str,
+    bbox_wgs84: tuple[float, float, float, float] | None = None,
+    chunksize: int = 50_000,
+) -> dict[EGMSProduct, pd.DataFrame]:
+    """Load EGMS files grouped separately by product level (L2B, L3_VERTICAL, L3_EAST_WEST)."""
+    target = Path(path)
+    if not target.exists():
+        raise FileNotFoundError(f"EGMS path does not exist: {target}")
+
+    files = discover_egms_files(target) if target.is_dir() else [target]
+    if target.is_dir():
+        files = _filter_files_for_bbox(files, bbox_wgs84)
+    if not files:
+        tiles = compute_egms_tiles_for_bbox(bbox_wgs84) if bbox_wgs84 else ["E55N27", "E55N28"]
+        raise FileNotFoundError(
+            f"No EGMS files (.csv/.csv.gz/.zip/.parquet) found in {target} matching {tiles}."
+        )
+
+    grouped_parts: dict[EGMSProduct, list[pd.DataFrame]] = {}
+    for file_path in files:
+        prod = _infer_product_from_name(file_path, "L2B_LOS")
+        df_part = _load_single_egms_file(file_path, prod, bbox_wgs84, chunksize)
+        if not df_part.empty:
+            df_part["source_file"] = file_path.name
+            grouped_parts.setdefault(prod, []).append(df_part)
+
+    out: dict[EGMSProduct, pd.DataFrame] = {}
+    for prod, parts in grouped_parts.items():
+        merged = pd.concat(parts, ignore_index=True)
+        if "pid" in merged.columns:
+            merged = merged.drop_duplicates(subset=["pid"], keep="first").reset_index(drop=True)
+        out[prod] = merged
+    return out
+
+
+def combine_l3_vertical_east_west(
+    l3_u: pd.DataFrame,
+    l3_e: pd.DataFrame,
+) -> pd.DataFrame:
+    """Combine matched EGMS L3 Vertical (U) and East-West (E) into 2D along-motion vectors."""
+    u_cols, u_dates = extract_epoch_columns(l3_u.columns)
+    e_cols, _ = extract_epoch_columns(l3_e.columns)
+    e_col_set = set(e_cols)
+    common_cols = [c for c, _ in zip(u_cols, u_dates, strict=True) if c in e_col_set]
+    if not common_cols:
+        raise ValueError("L3 Vertical and L3 East-West tables share no common epoch columns.")
+
+    u_meta_cols = [c for c in l3_u.columns if c not in set(u_cols)]
+    u_meta = l3_u[u_meta_cols].drop_duplicates(subset=["pid"]).set_index("pid")
+    e_meta_keep = [
+        c for c in ("pid", "mean_velocity", "acceleration", "rmse") if c in l3_e.columns
+    ]
+    e_meta = l3_e[e_meta_keep].drop_duplicates(subset=["pid"]).set_index("pid")
+
+    common_pids = u_meta.index.intersection(e_meta.index)
+    if common_pids.empty:
+        raise ValueError("No matching pixel IDs (pid) found between L3 Vertical and East-West.")
+
+    u_sub = u_meta.loc[common_pids].copy()
+    e_sub = e_meta.loc[common_pids]
+
+    vel_u = pd.to_numeric(u_sub["mean_velocity"], errors="coerce").fillna(0.0).to_numpy()
+    vel_e = pd.to_numeric(e_sub["mean_velocity"], errors="coerce").fillna(0.0).to_numpy()
+    vel_2d = np.hypot(vel_u, vel_e)
+
+    rmse_u = (
+        pd.to_numeric(u_sub["rmse"], errors="coerce").fillna(2.0).to_numpy()
+        if "rmse" in u_sub.columns
+        else np.full(len(common_pids), 2.0)
+    )
+    rmse_e = (
+        pd.to_numeric(e_sub["rmse"], errors="coerce").fillna(2.0).to_numpy()
+        if "rmse" in e_sub.columns
+        else np.full(len(common_pids), 2.0)
+    )
+
+    u_ts = l3_u.set_index("pid").loc[common_pids, common_cols].apply(pd.to_numeric, errors="coerce")
+    e_ts = l3_e.set_index("pid").loc[common_pids, common_cols].apply(pd.to_numeric, errors="coerce")
+    du_mat = u_ts.to_numpy(dtype=float)
+    de_mat = e_ts.to_numpy(dtype=float)
+
+    active = vel_2d >= 1.0
+    safe_v2d = np.where(active, vel_2d, 1.0)[:, None]
+    proj_2d = -(vel_u[:, None] * du_mat + vel_e[:, None] * de_mat) / safe_v2d
+    combined_ts = np.where(active[:, None], proj_2d, du_mat)
+
+    u_sub = u_sub.reset_index()
+    u_sub["vel_u"] = np.round(vel_u, 2)
+    u_sub["vel_e"] = np.round(vel_e, 2)
+    u_sub["vel_2d"] = np.round(vel_2d, 2)
+    u_sub["rmse_u"] = np.round(rmse_u, 2)
+    u_sub["rmse_e"] = np.round(rmse_e, 2)
+    u_sub["rmse"] = np.round(np.maximum(rmse_u, rmse_e), 2)
+    if "acceleration" in u_sub.columns:
+        u_sub["acc_u"] = pd.to_numeric(u_sub["acceleration"], errors="coerce")
+    if "acceleration" in e_sub.columns:
+        u_sub["acc_e"] = pd.to_numeric(e_sub["acceleration"], errors="coerce").to_numpy()
+    u_sub["mean_velocity"] = np.round(np.where(active, -vel_2d, vel_u), 2)
+    u_sub["dominant_component"] = np.where(np.abs(vel_e) >= np.abs(vel_u), "E", "U")
+    u_sub["product"] = "L3_COMBINED_2D"
+
+    ts_df = pd.DataFrame(np.round(combined_ts, 2), columns=common_cols, index=u_sub.index)
+    return pd.concat([u_sub, ts_df], axis=1)
 
 
 def quality_filter_egms(

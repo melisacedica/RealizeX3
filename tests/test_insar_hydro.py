@@ -11,8 +11,10 @@ import pandas as pd
 from bicaz_lifeline.contracts import validate_slope_hazards
 from bicaz_lifeline.insar_hydro.egms import (
     EGMSQualityConfig,
+    combine_l3_vertical_east_west,
     compute_egms_tiles_for_bbox,
     epsg3035_to_wgs84,
+    load_egms_by_product,
     load_egms_points,
     quality_filter_egms,
     wgs84_to_epsg3035,
@@ -24,6 +26,7 @@ from bicaz_lifeline.insar_hydro.feasibility import (
 )
 from bicaz_lifeline.insar_hydro.models import (
     aggregate_by_slope_unit,
+    assign_provisional_hotspot_units,
     build_slope_hazards_table,
     compute_model_b_velocity,
     compute_model_c_changepoints,
@@ -256,3 +259,104 @@ def test_provisional_slope_aggregation() -> None:
     meta, ts = aggregate_by_slope_unit(pts)
     assert len(meta) >= 2
     assert ts.shape[0] == len(dates)
+
+
+def test_l3_product_loading_tile_filter_and_2d_combine(tmp_path: Path) -> None:
+    dates = pd.date_range("2021-01-01", "2024-01-01", freq="30D")
+    dcols = [d.strftime("%Y%m%d") for d in dates]
+    t_yr = (dates - dates[0]).days.to_numpy(dtype=float) / 365.25
+
+    e_val, n_val = wgs84_to_epsg3035(26.06, 47.03)
+    # Matching Vertical (U) and East-West (E) tiles inside E55N27, plus E54N27 outside AOI
+    u_row = {
+        "pid": "PX_1",
+        "easting": float(e_val),
+        "northing": float(n_val),
+        "height_ortho": 620.0,
+        "rmse_ts": 1.4,
+        "mean_velocity": -3.0,
+        "acceleration": 0.2,
+    }
+    e_row = {
+        "pid": "PX_1",
+        "easting": float(e_val),
+        "northing": float(n_val),
+        "height_ortho": 620.0,
+        "rmse_ts": 1.9,
+        "mean_velocity": 4.0,
+        "acceleration": -0.5,
+    }
+    for dc, t in zip(dcols, t_yr, strict=True):
+        u_row[dc] = round(-3.0 * t, 2)
+        e_row[dc] = round(4.0 * t, 2)
+
+    pd.DataFrame([u_row]).to_csv(tmp_path / "EGMS_L3_E55N27_100km_U_2020_2025_1.csv", index=False)
+    pd.DataFrame([e_row]).to_csv(tmp_path / "EGMS_L3_E55N27_100km_E_2020_2025_1.csv", index=False)
+    # Malformed file on skipped tile E54N27 should never be opened when clipping to Bicaz AOI
+    (tmp_path / "EGMS_L3_E54N27_100km_U_2020_2025_1.csv").write_text("CORRUPT_SKIPPED_TILE")
+
+    bbox = (25.85, 46.88, 26.20, 47.18)
+    by_prod = load_egms_by_product(tmp_path, bbox_wgs84=bbox)
+    assert set(by_prod.keys()) == {"L3_VERTICAL", "L3_EAST_WEST"}
+    assert "rmse" in by_prod["L3_VERTICAL"].columns
+    assert "height" in by_prod["L3_VERTICAL"].columns
+
+    comb = combine_l3_vertical_east_west(by_prod["L3_VERTICAL"], by_prod["L3_EAST_WEST"])
+    assert comb["product"].iloc[0] == "L3_COMBINED_2D"
+    assert np.isclose(comb["vel_2d"].iloc[0], 5.0)
+    assert np.isclose(comb["mean_velocity"].iloc[0], -5.0)
+    assert comb["dominant_component"].iloc[0] == "E"
+    # Final along-motion cumulative displacement should reflect ~ -5.0 * 3 yrs = -15 mm
+    assert comb[dcols[-1]].iloc[0] < -13.0
+
+
+def test_provisional_hotspot_clustering() -> None:
+    pts_rows = []
+    # Cluster 1 around (26.067, 47.034), 4 active points
+    for i in range(4):
+        e_v, n_v = wgs84_to_epsg3035(26.067 + 0.001 * i, 47.034)
+        pts_rows.append(
+            {
+                "pid": f"A1_{i}",
+                "easting": float(e_v),
+                "northing": float(n_v),
+                "lon": 26.067 + 0.001 * i,
+                "lat": 47.034,
+                "vel_2d": 9.0,
+                "mean_velocity": -9.0,
+                "rmse": 1.5,
+            }
+        )
+    # Cluster 2 around (26.012, 46.905), 3 active points
+    for i in range(3):
+        e_v, n_v = wgs84_to_epsg3035(26.012 + 0.001 * i, 46.905)
+        pts_rows.append(
+            {
+                "pid": f"A2_{i}",
+                "easting": float(e_v),
+                "northing": float(n_v),
+                "lon": 26.012 + 0.001 * i,
+                "lat": 46.905,
+                "vel_2d": 7.0,
+                "mean_velocity": -7.0,
+                "rmse": 1.8,
+            }
+        )
+    # 5 quiet background points
+    for i in range(5):
+        e_v, n_v = wgs84_to_epsg3035(25.98 + 0.002 * i, 47.08)
+        pts_rows.append(
+            {
+                "pid": f"Q_{i}",
+                "easting": float(e_v),
+                "northing": float(n_v),
+                "lon": 25.98 + 0.002 * i,
+                "lat": 47.08,
+                "vel_2d": 0.4,
+                "mean_velocity": -0.4,
+                "rmse": 0.9,
+            }
+        )
+    out = assign_provisional_hotspot_units(pd.DataFrame(pts_rows))
+    assert set(out["slope_id"]) == {"SU_HS_01", "SU_HS_02", "SU_CTRL_01"}
+    assert out.loc[out["slope_id"] == "SU_HS_01", "slope_label"].iloc[0] == "Hangu / Ruginești"

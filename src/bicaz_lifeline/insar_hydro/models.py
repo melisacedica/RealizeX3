@@ -13,6 +13,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from scipy import stats
+from scipy.cluster.hierarchy import fclusterdata
 
 from bicaz_lifeline.contracts import (
     MODEL_HAZARD_COLS,
@@ -20,6 +21,99 @@ from bicaz_lifeline.contracts import (
     validate_slope_hazards,
 )
 from bicaz_lifeline.insar_hydro.egms import split_egms_metadata_and_timeseries
+
+_BICAZ_LOCALITIES: tuple[tuple[str, float, float], ...] = (
+    ("Poiana Largului", 25.967, 47.108),
+    ("Ceahlău / Schitu", 25.975, 47.039),
+    ("Hangu / Ruginești", 26.067, 47.034),
+    ("Buhalnița / Potoci", 26.049, 46.998),
+    ("Chirițeni / E. Shore", 26.096, 46.999),
+    ("Izvorul Alb", 26.074, 46.968),
+    ("Bicaz Dam", 26.098, 46.942),
+    ("Bicaz / Tașca", 26.020, 46.905),
+    ("Bicaz Valley E.", 26.175, 46.945),
+)
+
+
+def _nearest_locality(lon: float, lat: float) -> str:
+    cos_lat = float(np.cos(np.radians(47.0)))
+    best_name, best_dist = "Bicaz AOI", float("inf")
+    for name, lx, ly in _BICAZ_LOCALITIES:
+        d = float(np.hypot((lon - lx) * cos_lat, lat - ly))
+        if d < best_dist:
+            best_dist = d
+            best_name = name
+    return best_name
+
+
+def assign_provisional_hotspot_units(
+    egms_points: pd.DataFrame,
+    min_vel_mm_yr: float = 5.0,
+    cluster_dist_m: float = 1500.0,
+    min_cluster_pts: int = 3,
+    max_hotspots: int = 8,
+) -> pd.DataFrame:
+    """Cluster active deformation pixels into provisional ``SU_HS_*`` units + a control unit."""
+    if egms_points.empty:
+        return egms_points.copy()
+
+    vel_mag = (
+        pd.to_numeric(egms_points["vel_2d"], errors="coerce").abs()
+        if "vel_2d" in egms_points.columns
+        else pd.to_numeric(egms_points["mean_velocity"], errors="coerce").abs()
+    )
+    active = egms_points.loc[vel_mag >= min_vel_mm_yr].copy()
+    if len(active) < min_cluster_pts:
+        return assign_provisional_corridor_units(egms_points)
+
+    coords = active[["easting", "northing"]].to_numpy(dtype=float)
+    raw_labels = fclusterdata(coords, t=cluster_dist_m, criterion="distance", method="complete")
+    active["_raw_cluster"] = raw_labels
+    active["_vel_mag"] = vel_mag.loc[active.index]
+
+    grp_stats = (
+        active.groupby("_raw_cluster")
+        .agg(
+            n=("pid", "count"),
+            mean_v=("_vel_mag", "mean"),
+            lon=("lon", "mean"),
+            lat=("lat", "mean"),
+        )
+        .query("n >= @min_cluster_pts")
+        .copy()
+    )
+    if grp_stats.empty:
+        return assign_provisional_corridor_units(egms_points)
+
+    grp_stats["score"] = grp_stats["n"] * grp_stats["mean_v"]
+    grp_stats = grp_stats.sort_values(["score", "mean_v"], ascending=False).head(max_hotspots)
+
+    kept_parts: list[pd.DataFrame] = []
+    used_pids: set[str] = set()
+    for rank, (cl_id, cl_row) in enumerate(grp_stats.iterrows(), start=1):
+        sub = active.loc[active["_raw_cluster"] == cl_id].drop(
+            columns=["_raw_cluster", "_vel_mag"]
+        )
+        sub[SLOPE_ID_COL] = f"SU_HS_{rank:02d}"
+        sub["slope_label"] = _nearest_locality(float(cl_row["lon"]), float(cl_row["lat"]))
+        kept_parts.append(sub)
+        used_pids.update(sub["pid"].astype(str).tolist())
+
+    # Add a stable low-velocity control unit near the DN15 corridor
+    quiet = egms_points.loc[~egms_points["pid"].astype(str).isin(used_pids)].copy()
+    if not quiet.empty:
+        quiet["_abs_v"] = vel_mag.loc[quiet.index]
+        quiet["_rmse"] = (
+            pd.to_numeric(quiet["rmse"], errors="coerce").fillna(2.0)
+            if "rmse" in quiet.columns
+            else 1.0
+        )
+        ctrl = quiet.sort_values(["_abs_v", "_rmse"]).head(25).drop(columns=["_abs_v", "_rmse"])
+        ctrl[SLOPE_ID_COL] = "SU_CTRL_01"
+        ctrl["slope_label"] = "Stable Corridor Control"
+        kept_parts.append(ctrl)
+
+    return pd.concat(kept_parts, ignore_index=True)
 
 
 def assign_provisional_corridor_units(
@@ -122,6 +216,11 @@ def aggregate_by_slope_unit(
     ha_map: dict[str, float] = {}
     if slope_units is not None:
         pts_with_id, ha_map = _spatial_join_slope_units(egms_points, slope_units)
+    elif SLOPE_ID_COL in egms_points.columns and egms_points[SLOPE_ID_COL].notna().all():
+        pts_with_id = egms_points.copy()
+        pts_with_id[SLOPE_ID_COL] = pts_with_id[SLOPE_ID_COL].astype(str)
+    elif len(egms_points) >= 200:
+        pts_with_id = assign_provisional_hotspot_units(egms_points)
     else:
         pts_with_id = assign_provisional_corridor_units(egms_points)
 
@@ -182,6 +281,16 @@ def aggregate_by_slope_unit(
                 "centroid_lat": float(pd.to_numeric(grp["lat"], errors="coerce").mean()),
                 "mean_coherence": round(coh_mean, 3) if np.isfinite(coh_mean) else np.nan,
                 "mean_rmse_mm": round(rmse_mean, 3) if np.isfinite(rmse_mean) else np.nan,
+                "vel_u_mm_yr": (
+                    round(float(pd.to_numeric(grp["vel_u"], errors="coerce").mean()), 2)
+                    if "vel_u" in grp.columns
+                    else np.nan
+                ),
+                "vel_e_mm_yr": (
+                    round(float(pd.to_numeric(grp["vel_e"], errors="coerce").mean()), 2)
+                    if "vel_e" in grp.columns
+                    else np.nan
+                ),
                 "H_A": ha_map.get(str(sid), np.nan),
             }
         )

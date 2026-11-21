@@ -41,7 +41,11 @@ geomorph:
   dem_source: "Copernicus DEM GLO-30"
   uncertainty_categories: ["direct", "probable", "indirect_or_uncertain"]
 
-# Person 3 placeholders (Network Science — customize freely)
+# Person 3 (Network Science)
 network:
   population_source: "GHSL GHS-POP"
   corridor_ref: "DN15"
+  lii:
+    # Proposed descriptive burden index; document and test these assumptions.
+    delay_cap_min: 60
+    sensitivity_delay_caps_min: [30, 60, 120]

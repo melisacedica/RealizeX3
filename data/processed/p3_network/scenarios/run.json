@@ -1,0 +1,50 @@
+{
+  "kind": "scenario_sweep",
+  "graph_sha256": "2229e39c986d50f75761cfe6e72efed7b6e2551aea196c31f324ef27c9f61eae",
+  "scenarios_sha256": "98b6a1b9f7da5a45409b6e6e666571468007b97e6587e69f7c6ecd8b967fbade",
+  "facilities_sha256": "10709735ba89dafebd9bf5c9e65f89eed831a07a8abd906a64d2dd1614bc8b75",
+  "origins_sha256": "9a2c062787266614ead6b84bd238e1036ea657d8708da2d972292af0e38cd9ec",
+  "population_manifest": {
+    "kind": "population",
+    "graph_sha256": "2229e39c986d50f75761cfe6e72efed7b6e2551aea196c31f324ef27c9f61eae",
+    "raster": "/home/robert/Documents/personal/coding/RealizeX3/data/raw/ghsl/GHS_POP_E2020_GLOBE_R2023A_54009_100_V1_0_R4_C21.tif",
+    "raster_sha256": "2711cd38ec2f9a8e880c6bcf6ad6cea1ec77ec80f40dbc81264319757093ce48",
+    "origins_sha256": "9a2c062787266614ead6b84bd238e1036ea657d8708da2d972292af0e38cd9ec",
+    "population_source": "GHSL GHS-POP; people per cell",
+    "epoch": 2020,
+    "max_snap_m": 1000,
+    "input_population": 24405.95709388377,
+    "input_positive_cells": 6375,
+    "outside_graph_population": 0.0,
+    "beyond_snap_population": 1198.2175942240283,
+    "assigned_population": 23207.739499659743,
+    "assigned_cells": 5766,
+    "raster_crs": "ESRI:54009",
+    "raster_nodata": -200.0,
+    "raster_resolution": [
+      100.0,
+      100.0
+    ],
+    "bbox": [
+      25.85,
+      46.88,
+      26.2,
+      47.18
+    ],
+    "considered_cells": 88674,
+    "nodata_cells": 0,
+    "interpretation": "People per cell; native cell centres; each cell assigned once."
+  },
+  "service_type": null,
+  "max_snap_m": 1000,
+  "delay_cap_min": 60,
+  "lii_definition": "(newly_isolated_pop + capped_population_delay_burden) / baseline_served_pop",
+  "population_status": "available",
+  "outputs_sha256": {
+    "scenario_metrics.csv": "eb765c8416f75ed2de0a0bac9872014e2b3981b5cc01d31e0c2f761d13f08aec",
+    "edge_metrics.csv": "51273bca77328bacbbce6786a757f55fd9cf4e9b9e9c1911d1da4638555b9aa6",
+    "lii_sensitivity.csv": "a22960d42c56ca09c35122c0c3b821f02dda6e4fa061aa626cf0515263b5aea3",
+    "origin_impacts.csv": "49e134d3f31fcf079aceefdc046e9e43ed78ed03f03bc68612a15af1d9c7fe4f"
+  },
+  "interpretation": "Unreachable means no eligible service inside this graph."
+}

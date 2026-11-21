@@ -1,0 +1,6 @@
+settlement_id,settlement,baseline_reachable_facilities,baseline_fastest_facility,baseline_minutes,closure_reachable_facilities,closure_fastest_facility,closure_minutes,additional_minutes,facility_changed,status
+poiana_largului,Poiana Largului,2,Bicaz hospital,41.2,2,Târgu Neamț hospital,49.06,7.87,True,reachable
+hangu,Hangu,2,Bicaz hospital,27.62,2,Târgu Neamț hospital,64.02,36.4,True,reachable
+buhalnita,Buhalnița,2,Bicaz hospital,21.58,2,Târgu Neamț hospital,69.2,47.62,True,reachable
+ruginesti,Ruginești,2,Bicaz hospital,18.26,2,Bicaz hospital,18.26,0.0,False,reachable
+bicaz,Bicaz,2,Bicaz hospital,1.43,2,Bicaz hospital,1.43,0.0,False,reachable

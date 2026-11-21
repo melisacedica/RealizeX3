@@ -1,0 +1,31 @@
+{
+  "kind": "population",
+  "graph_sha256": "2229e39c986d50f75761cfe6e72efed7b6e2551aea196c31f324ef27c9f61eae",
+  "raster": "/home/robert/Documents/personal/coding/RealizeX3/data/raw/ghsl/GHS_POP_E2020_GLOBE_R2023A_54009_100_V1_0_R4_C21.tif",
+  "raster_sha256": "2711cd38ec2f9a8e880c6bcf6ad6cea1ec77ec80f40dbc81264319757093ce48",
+  "origins_sha256": "9a2c062787266614ead6b84bd238e1036ea657d8708da2d972292af0e38cd9ec",
+  "population_source": "GHSL GHS-POP; people per cell",
+  "epoch": 2020,
+  "max_snap_m": 1000,
+  "input_population": 24405.95709388377,
+  "input_positive_cells": 6375,
+  "outside_graph_population": 0.0,
+  "beyond_snap_population": 1198.2175942240283,
+  "assigned_population": 23207.739499659743,
+  "assigned_cells": 5766,
+  "raster_crs": "ESRI:54009",
+  "raster_nodata": -200.0,
+  "raster_resolution": [
+    100.0,
+    100.0
+  ],
+  "bbox": [
+    25.85,
+    46.88,
+    26.2,
+    47.18
+  ],
+  "considered_cells": 88674,
+  "nodata_cells": 0,
+  "interpretation": "People per cell; native cell centres; each cell assigned once."
+}

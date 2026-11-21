@@ -1,0 +1,2 @@
+origin,destination,origin_lat,origin_lon,destination_lat,destination_lon,origin_node,destination_node,closed_u,closed_v,closed_key,closed_edges,removed_directed_edges,baseline_minutes,closure_minutes,additional_minutes,status,edge_id,closed_edge_ids
+"Hangu, Romania","Bicaz, Romania",47.044722,26.061389,46.9112,26.0903,2954471824,384755229,384754361,384754401,0,"[(384754361, 384754401, 0), (384754401, 384754361, 0)]",2,29.05,76.93,47.89,rerouted,384754361_384754401_0,384754361_384754401_0;384754401_384754361_0

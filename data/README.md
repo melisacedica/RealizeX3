@@ -1,6 +1,6 @@
 # Data Directory Guide
 
-> **Note**: Everything inside `data/` (except this README and `.gitkeep` files) is **gitignored** so large rasters, NetCDFs, and CSVs stay out of Git history.
+> **Note**: Data is **gitignored by default**. Selected Person 3 computed results and their manifests are explicitly included in version control. Raw inputs, caches, virtual environments, and archived runs remain excluded.
 
 ## Folder Conventions
 
@@ -17,3 +17,14 @@
 | `data/shared/` | **Cross-team handoff zone** | `slope_units.gpkg`, `slope_hazards.parquet`, `road_edges.gpkg`, `slope_edge_links.parquet`, `lii_rankings.parquet` |
 
 See [`docs/INTERFACES.md`](../docs/INTERFACES.md) for the exact schemas expected in `data/shared/`.
+
+Person 3 commands and snapshot/export instructions are in the
+[`network` README](../src/bicaz_lifeline/network/README.md). The canonical saved road
+graph is `raw/osm/bicaz_roads.graphml`. `python -m bicaz_lifeline.network export-edges`
+creates `shared/road_edges.gpkg` and its checksum manifest; distribute both together.
+The tiny, versioned pilot point tables live in `src/bicaz_lifeline/network/pilot/`.
+
+Person 3 scenario sweeps live in `processed/p3_network/scenarios/`; population
+allocations will live in `processed/p3_network/population/`. See
+[`docs/NETWORK_ANALYSIS.md`](../docs/NETWORK_ANALYSIS.md) for source manifests,
+missing-input behavior and the population/LII/model-ranking commands.

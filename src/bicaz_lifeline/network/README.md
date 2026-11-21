@@ -40,7 +40,9 @@ python -m bicaz_lifeline.network export-edges
 In this migrated workspace the saved ROSPIN graph was copied byte-for-byte to the
 canonical raw path; its original file and cache were retained. On another checkout,
 obtain that snapshot separately or download a new graph. Data and generated artifacts
-are gitignored. The pilot closure key is specific to the original snapshot; use
+are gitignored by default; selected Person 3 computed results and their manifests
+are explicitly included in version control. Raw inputs, caches, environments and
+archived runs remain excluded. The pilot closure key is specific to the original snapshot; use
 `--closure-edge U V KEY` after inspecting a different graph.
 
 ## Outputs and inputs

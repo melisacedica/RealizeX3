@@ -1,0 +1,13 @@
+{
+  "source_graph": "/home/robert/Documents/personal/coding/RealizeX3/data/raw/osm/bicaz_roads.graphml",
+  "graph_sha256": "2229e39c986d50f75761cfe6e72efed7b6e2551aea196c31f324ef27c9f61eae",
+  "nodes": 5993,
+  "directed_edges": 13422,
+  "layer": "road_edges",
+  "crs": "EPSG:4326",
+  "edge_id_format": "{u}_{v}_{key}",
+  "id_scope": "Frozen graph snapshot; topology/download changes require exposure remapping.",
+  "osmnx_version": "2.2.0",
+  "networkx_version": "3.7",
+  "graph_created_date": "2026-11-19 18:27:52"
+}

@@ -140,6 +140,6 @@ pytest
 
 - [ ] **Person 1**: EGMS point map, 3–5 dual-axis time-series plots (displacement vs. rainfall), and Bicaz go/no-go feasibility verdict.
 - [ ] **Person 2**: Terrain & landslide map, GeoPackage of candidate `slope_id` polygons + historical DN15 impact points, and validation dataset table.
-- [ ] **Person 3**: Working NetworkX road graph, population-weighted network map, and preliminary DN15 road-closure simulation.
+- [x] **Person 3**: Working NetworkX road graph, population-weighted network map, and preliminary DN15 road-closure simulation. See [pilot population/LII results](docs/NETWORK_POPULATION_RESULTS.md) for outputs and remaining validation.
 
 Track full details in [`docs/WEEK1_DELIVERABLES.md`](docs/WEEK1_DELIVERABLES.md).

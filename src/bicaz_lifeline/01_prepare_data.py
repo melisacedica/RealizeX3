@@ -1,11 +1,12 @@
 import glob
 import os
+
+import geopandas as gpd
 import numpy as np
 import pandas as pd
-import geopandas as gpd
 import rasterio
 from rasterio.merge import merge
-from rasterio.warp import calculate_default_transform, reproject, Resampling
+from rasterio.warp import Resampling, calculate_default_transform, reproject
 from shapely.geometry import box
 
 DATA_DIR = "data"
@@ -32,11 +33,7 @@ else:
     for s in srcs:
         s.close()
 
-    out_meta.update({
-        "height": mosaic.shape[1],
-        "width": mosaic.shape[2],
-        "transform": out_trans
-    })
+    out_meta.update({"height": mosaic.shape[1], "width": mosaic.shape[2], "transform": out_trans})
 
     temp_dem = os.path.join(OUT_DIR, "_temp_dem_4326.tif")
     with rasterio.open(temp_dem, "w", **out_meta) as dst:
@@ -47,12 +44,9 @@ else:
             src.crs, "EPSG:3844", src.width, src.height, *src.bounds, resolution=30
         )
         kwargs = src.meta.copy()
-        kwargs.update({
-            "crs": "EPSG:3844",
-            "transform": transform,
-            "width": width,
-            "height": height
-        })
+        kwargs.update(
+            {"crs": "EPSG:3844", "transform": transform, "width": width, "height": height}
+        )
         with rasterio.open(dem_3844_path, "w", **kwargs) as dst:
             reproject(
                 source=rasterio.band(src, 1),
@@ -61,7 +55,7 @@ else:
                 src_crs=src.crs,
                 dst_transform=transform,
                 dst_crs="EPSG:3844",
-                resampling=Resampling.bilinear
+                resampling=Resampling.bilinear,
             )
     os.remove(temp_dem)
     print(f"   -> Salvat: {dem_3844_path}")
@@ -69,9 +63,18 @@ else:
 # 2. Procesare EGMS L3 (Est-Vest și Vertical -> EPSG:3844)
 print("2/2 Procesare EGMS L3 (poate dura 20-40 secunde)...")
 CANDIDATE_COLS = [
-    "pid", "easting", "northing", "height", "rmse",
-    "mean_velocity", "mean_velocity_std", "acceleration", "acceleration_std", "seasonality"
+    "pid",
+    "easting",
+    "northing",
+    "height",
+    "rmse",
+    "mean_velocity",
+    "mean_velocity_std",
+    "acceleration",
+    "acceleration_std",
+    "seasonality",
 ]
+
 
 def load_egms_component(pattern, prefix):
     files = sorted(glob.glob(os.path.join(DATA_DIR, pattern)))
@@ -85,9 +88,7 @@ def load_egms_component(pattern, prefix):
         dfs.append(df)
     full = pd.concat(dfs, ignore_index=True)
     gdf = gpd.GeoDataFrame(
-        full,
-        geometry=gpd.points_from_xy(full["easting"], full["northing"]),
-        crs="EPSG:3035"
+        full, geometry=gpd.points_from_xy(full["easting"], full["northing"]), crs="EPSG:3035"
     ).to_crs("EPSG:3844")
     # Decupare pe zona DN15
     gdf = gdf[gdf.within(BBOX_3844)].copy()
@@ -95,7 +96,15 @@ def load_egms_component(pattern, prefix):
     gdf["y_3844"] = gdf.geometry.y.round(1)
     rename_map = {
         c: f"{c}_{prefix}"
-        for c in ["pid", "mean_velocity", "mean_velocity_std", "acceleration", "acceleration_std", "seasonality", "rmse"]
+        for c in [
+            "pid",
+            "mean_velocity",
+            "mean_velocity_std",
+            "acceleration",
+            "acceleration_std",
+            "seasonality",
+            "rmse",
+        ]
         if c in gdf.columns
     }
     rename_map["mean_velocity"] = f"vel_{prefix}"
@@ -103,23 +112,19 @@ def load_egms_component(pattern, prefix):
     rename_map["acceleration"] = f"acc_{prefix}"
     return gdf.rename(columns=rename_map)
 
+
 gdf_ew = load_egms_component("EGMS_L3_*_E_*.csv", "ew")
 gdf_ud = load_egms_component("EGMS_L3_*_U_*.csv", "ud")
 
 ew_cols = [c for c in gdf_ew.columns if c not in ["easting", "northing", "geometry"]]
 ud_cols = [c for c in gdf_ud.columns if c not in ["easting", "northing", "geometry", "height"]]
 
-egms_merged = pd.merge(
-    gdf_ew[ew_cols],
-    gdf_ud[ud_cols],
-    on=["x_3844", "y_3844"],
-    how="outer"
-)
+egms_merged = pd.merge(gdf_ew[ew_cols], gdf_ud[ud_cols], on=["x_3844", "y_3844"], how="outer")
 
 egms_gdf = gpd.GeoDataFrame(
     egms_merged,
     geometry=gpd.points_from_xy(egms_merged["x_3844"], egms_merged["y_3844"]),
-    crs="EPSG:3844"
+    crs="EPSG:3844",
 )
 # Viteza rezultantă 2D (vertical + est-vest) în mm/an
 egms_gdf["vel_2d_mm_yr"] = np.hypot(egms_gdf["vel_ew"].fillna(0), egms_gdf["vel_ud"].fillna(0))

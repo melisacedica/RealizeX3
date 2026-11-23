@@ -13,7 +13,7 @@ DATA_DIR = "data"
 OUT_DIR = os.path.join(DATA_DIR, "processed")
 os.makedirs(OUT_DIR, exist_ok=True)
 
-# 1. Mozaicare și reproiectare DEM 30m în Stereo 70 (EPSG:3844)
+# 1. Mozaicare si reproiectare DEM 30m in Stereo 70 (EPSG:3844)
 dem_files = sorted(glob.glob(os.path.join(DATA_DIR, "**", "Copernicus_DSM_*.tif"), recursive=True))
 if not dem_files:
     raise FileNotFoundError("Nu am găsit fișierele Copernicus_DSM_*.tif în folderul data/.")
@@ -63,7 +63,7 @@ with rasterio.open(
 ) as dst:
     dst.write(dem_3844, 1)
 
-# 2. Procesare și combinare EGMS L3 (East-West + Vertical) în EPSG:3844
+# 2. Procesare si combinare EGMS L3 (East-West + Vertical) în EPSG:3844
 egms_csvs = sorted(glob.glob(os.path.join(DATA_DIR, "**", "EGMS_L3_*.csv"), recursive=True))
 if not egms_csvs:
     raise FileNotFoundError("Nu am găsit fișierele EGMS_L3_*.csv în folderul data/.")

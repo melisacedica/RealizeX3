@@ -17,16 +17,14 @@ SLOPES_PATH = os.path.join(OUT_DIR, "hillslopes_hazard_3844.gpkg")
 EDGES_PATH = os.path.join(OUT_DIR, "dn15_edges_hazard_3844.gpkg")
 POINTS_CSV = os.path.join("data", "cimpoesu_2025_points.csv")
 
-# -------------------------------------------------------------------------
-# 1. Încărcare versanți (slope_id) și segmente DN15 (edge_id)
-# -------------------------------------------------------------------------
+# 1. Incarcare versanti (slope_id) si segmente DN15 (edge_id)
+
 print("1/4 Încărcare straturi procesate (Model A + Segmente DN15)...")
 su = gpd.read_file(SLOPES_PATH)
 edges = gpd.read_file(EDGES_PATH)
 
-# -------------------------------------------------------------------------
 # 2. Atribuire categorii explicite de incertitudine (slope_id -> edge_id)
-# -------------------------------------------------------------------------
+
 print("2/4 Calcul categorii explicite de incertitudine...")
 
 
@@ -55,9 +53,8 @@ unc_res = su.apply(classify_uncertainty, axis=1)
 su["uncertainty_category"] = [r[0] for r in unc_res]
 su["uncertainty_reason"] = [r[1] for r in unc_res]
 
-# -------------------------------------------------------------------------
-# 3. Georeferențiere puncte istorice (Cimpoeșu, 2025) - GPS sau Km DN15
-# -------------------------------------------------------------------------
+# 3. Georeferentiere puncte istorice (Cimpoeșu, 2025) - GPS sau Km DN15
+
 print("3/4 Verificare și georeferențiere puncte istorice (Cimpoeșu, 2025)...")
 if not os.path.exists(POINTS_CSV):
     template_df = pd.DataFrame(
@@ -65,25 +62,19 @@ if not os.path.exists(POINTS_CSV):
     )
     template_df.to_csv(POINTS_CSV, index=False)
     print(f"   -> Am creat șablonul gol: {POINTS_CSV}")
-    print(
-        "      (Completează fie lat/lon, fie km_dn15 când ai "
-        "tabelul din Cimpoeșu 2025 și re-rulează.)"
-    )
+    print("      (Completează lat/lon sau km_dn15 când ai tabelul Cimpoeșu 2025 și re-rulează.)")
 
 pts_df = pd.read_csv(POINTS_CSV)
 has_valid_points = False
-hist_gdf = gpd.GeoDataFrame(
-    columns=[
-        "point_id",
-        "location_name",
-        "hazard_type",
-        "matched_slope_id",
-        "matched_edge_id",
-        "geometry",
-    ],
-    geometry="geometry",
-    crs="EPSG:3844",
-)
+hist_cols = [
+    "point_id",
+    "location_name",
+    "hazard_type",
+    "matched_slope_id",
+    "matched_edge_id",
+    "geometry",
+]
+hist_gdf = gpd.GeoDataFrame(columns=hist_cols, geometry="geometry", crs="EPSG:3844")
 
 if len(pts_df) > 0:
     edges_sorted_geo = edges.sort_values("edge_id")
@@ -103,16 +94,11 @@ if len(pts_df) > 0:
     for _, r in pts_df.iterrows():
         geom = None
         if pd.notna(r.get("lat")) and pd.notna(r.get("lon")):
-            pt_wgs = (
-                gpd.GeoSeries([Point(float(r["lon"]), float(r["lat"]))], crs="EPSG:4326")
-                .to_crs("EPSG:3844")
-                .iloc[0]
-            )
-            geom = pt_wgs
+            pt_raw = gpd.GeoSeries([Point(float(r["lon"]), float(r["lat"]))], crs="EPSG:4326")
+            geom = pt_raw.to_crs("EPSG:3844").iloc[0]
         elif pd.notna(r.get("km_dn15")):
-            dist_m = max(
-                0.0, min(dn15_line.length, (float(r["km_dn15"]) - KM_START_TOPLITA) * 1000.0)
-            )
+            raw_m = (float(r["km_dn15"]) - KM_START_TOPLITA) * 1000.0
+            dist_m = max(0.0, min(dn15_line.length, raw_m))
             geom = dn15_line.interpolate(dist_m)
         if geom is not None:
             geoms.append(geom)
@@ -124,19 +110,18 @@ if len(pts_df) > 0:
         if "point_id" not in hist_gdf.columns or hist_gdf["point_id"].isna().all():
             hist_gdf["point_id"] = np.arange(1, len(hist_gdf) + 1)
 
+        match_cols = [
+            "slope_id",
+            "edge_id",
+            "clasa_risc",
+            "hazard_score_100",
+            "uncertainty_category",
+            "geometry",
+        ]
         su_match = (
             gpd.sjoin_nearest(
                 hist_gdf[["point_id", "geometry"]],
-                su[
-                    [
-                        "slope_id",
-                        "edge_id",
-                        "clasa_risc",
-                        "hazard_score_100",
-                        "uncertainty_category",
-                        "geometry",
-                    ]
-                ],
+                su[match_cols],
                 how="left",
                 distance_col="dist_to_slope_m",
             )
@@ -148,9 +133,9 @@ if len(pts_df) > 0:
         hit_counts = hist_gdf.groupby("slope_id").size()
         su["historical_hits"] = su["slope_id"].map(hit_counts).fillna(0).astype(int)
 
+# 4. Generare Tabel de Validare si Pachet GeoPackage Final
 # -------------------------------------------------------------------------
-# 4. Generare Tabel de Validare și Pachet GeoPackage Final
-# -------------------------------------------------------------------------
+
 print("4/4 Export fișiere finale (GeoPackage + Tabel Validare + Hartă)...")
 val_summary = su.groupby(["clasa_risc", "uncertainty_category"], as_index=False).agg(
     numar_versanti=("slope_id", "count"),
@@ -186,9 +171,8 @@ with rasterio.open(DEM_PATH) as src:
     extent = [src.bounds.left, src.bounds.right, src.bounds.bottom, src.bounds.top]
 
 ls = LightSource(azdeg=315, altdeg=45)
-hillshade = ls.hillshade(
-    np.nan_to_num(dem_masked, nan=np.nanmean(dem_masked)), vert_exag=2.0, dx=30, dy=30
-)
+dem_filled = np.nan_to_num(dem_masked, nan=np.nanmean(dem_masked))
+hillshade = ls.hillshade(dem_filled, vert_exag=2.0, dx=30, dy=30)
 
 color_map = {
     "1 - Foarte scăzut": "#2b83ba",

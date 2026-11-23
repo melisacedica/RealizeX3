@@ -21,9 +21,8 @@ def geom_union(gdf_or_gs):
     return gdf_or_gs.union_all() if hasattr(gdf_or_gs, "union_all") else gdf_or_gs.unary_union
 
 
-# -------------------------------------------------------------------------
-# 1. Descărcare și segmentare traseu DN15 (edge_id)
-# -------------------------------------------------------------------------
+# 1. Descarcare si segmentare traseu DN15 (edge_id)
+
 if os.path.exists(edges_path):
     edges_gdf = gpd.read_file(edges_path)
     print(f"1/4 Traseu DN15 deja descărcat: {edges_path} ({len(edges_gdf)} segmente edge_id)")
@@ -53,18 +52,17 @@ else:
             print(f"   Server ocupat ({url}): {e}")
 
     if osm_data is None:
-        raise RuntimeError(
-            "Nu am putut descărca DN15 din Overpass API. Verifică internetul și reîncearcă."
-        )
+        raise RuntimeError("Nu am putut descărca DN15 din Overpass API.")
 
     nodes = {
-        el["id"]: (el["lon"], el["lat"]) for el in osm_data["elements"] if el["type"] == "node"
+        el["id"]: (el["lon"], el["lat"])
+        for el in osm_data["elements"]
+        if el["type"] == "node"
     }
     ways = []
     for el in osm_data["elements"]:
         if el["type"] == "way" and "nodes" in el:
             ref = str(el.get("tags", {}).get("ref", ""))
-            # Păstrăm strict DN15 (inclusiv DN15;E578), fără ramificațiile DN15B, DN15C etc.
             if re.search(r"(^|;|\s)DN15($|;|\s)", ref):
                 coords = [nodes[nid] for nid in el["nodes"] if nid in nodes]
                 if len(coords) >= 2:
@@ -76,10 +74,13 @@ else:
     dn15_raw = gpd.GeoSeries(ways, crs="EPSG:4326").to_crs("EPSG:3844")
     merged_geom = linemerge(geom_union(dn15_raw))
 
-    # Împărțire în segmente uniforme de ~250 m (edge_id)
-    # ordonate Vest -> Est (Toplița -> Piatra Neamț)
+    # Împărțire în segmente uniforme de ~250 m (edge_id) ordonate Vest -> Est
     SEGMENT_LEN = 250.0
-    lines = list(merged_geom.geoms) if merged_geom.geom_type == "MultiLineString" else [merged_geom]
+    lines = (
+        list(merged_geom.geoms)
+        if merged_geom.geom_type == "MultiLineString"
+        else [merged_geom]
+    )
     lines.sort(key=lambda g: g.centroid.x)
 
     segments = []
@@ -88,21 +89,21 @@ else:
         for i in range(n_segs):
             d0 = i * (line.length / n_segs)
             d1 = (i + 1) * (line.length / n_segs)
-            pts = [
-                line.interpolate(d) for d in np.linspace(d0, d1, max(2, int((d1 - d0) / 25) + 2))
-            ]
+            n_pts = max(2, int((d1 - d0) / 25) + 2)
+            pts = [line.interpolate(d) for d in np.linspace(d0, d1, n_pts)]
             segments.append(LineString(pts))
 
     edges_gdf = gpd.GeoDataFrame(
-        {"edge_id": np.arange(1, len(segments) + 1)}, geometry=segments, crs="EPSG:3844"
+        {"edge_id": np.arange(1, len(segments) + 1)},
+        geometry=segments,
+        crs="EPSG:3844",
     )
     edges_gdf["length_m"] = edges_gdf.geometry.length.round(1)
     edges_gdf.to_file(edges_path, driver="GPKG")
     print(f"   -> Salvat: {edges_path} ({len(edges_gdf)} segmente edge_id)")
 
-# -------------------------------------------------------------------------
-# 2. Calcul parametri morfometrici (Pantă, Expoziție, TPI, TWI)
-# -------------------------------------------------------------------------
+# 2. Calcul parametri morfometrici (Panta, Expozitie, TPI, TWI)
+
 print("2/4 Calcul indici morfometrici și hidrologie (Priority-Flood + D8)...")
 with rasterio.open(DEM_PATH) as src:
     dem = src.read(1).astype(np.float64)
@@ -114,16 +115,18 @@ valid_mask = np.isfinite(dem)
 if nodata is not None:
     valid_mask &= dem != nodata
 
-# Mască coridor de 2.5 km în jurul DN15 pentru delimitarea versanților
 corridor_2500 = geom_union(edges_gdf.buffer(2500))
 corridor_mask = (
     rasterize(
-        [(corridor_2500, 1)], out_shape=dem.shape, transform=transform, fill=0, dtype=np.uint8
+        [(corridor_2500, 1)],
+        out_shape=dem.shape,
+        transform=transform,
+        fill=0,
+        dtype=np.uint8,
     ).astype(bool)
     & valid_mask
 )
 
-# Umplere depresiuni (Priority-Flood) + direcții de scurgere D8
 rows, cols = dem.shape
 filled = dem.copy()
 visited = np.zeros((rows, cols), dtype=bool)
@@ -136,14 +139,10 @@ for r in range(rows):
     for c in range(cols):
         if not corridor_mask[r, c]:
             continue
-        if (
-            r == 0
-            or r == rows - 1
-            or c == 0
-            or c == cols - 1
-            or not np.all(
-                corridor_mask[max(0, r - 1) : min(rows, r + 2), max(0, c - 1) : min(cols, c + 2)]
-            )
+        r0, r1 = max(0, r - 1), min(rows, r + 2)
+        c0, c1 = max(0, c - 1), min(cols, c + 2)
+        if r == 0 or r == rows - 1 or c == 0 or c == cols - 1 or not np.all(
+            corridor_mask[r0:r1, c0:c1]
         ):
             visited[r, c] = True
             heapq.heappush(heap, (filled[r, c], r, c))
@@ -190,9 +189,7 @@ with rasterio.open(metrics_path, "w", **out_prof) as dst:
         dst.write(out_arr, idx)
 print(f"   -> Salvat: {metrics_path}")
 
-# -------------------------------------------------------------------------
-# 3. Delimitare unități de versant (slope_id = semi-bazine hidrografice)
-# -------------------------------------------------------------------------
+# 3. Delimitare unitati de versant (slope_id = semi-bazine hidrografice)
 print("3/4 Delimitare poligoane de versant (slope_id)...")
 is_stream = (flow_acc >= 40) & corridor_mask
 stream_links, _ = label(is_stream, structure=np.ones((3, 3), dtype=int))
@@ -242,12 +239,14 @@ su_gdf["area_m2"] = su_gdf.geometry.area
 su_gdf = su_gdf[su_gdf["area_m2"] >= 9000].reset_index(drop=True)
 su_gdf["slope_id"] = np.arange(1, len(su_gdf) + 1)
 
-# -------------------------------------------------------------------------
-# 4. Statistici zonale (DEM + EGMS L3) și asociere cu DN15 (edge_id)
-# -------------------------------------------------------------------------
+# 4. Statistici zonale (DEM + EGMS L3) si asociere cu DN15 (edge_id)
+
 print("4/4 Calcul statistici zonale (Relief + EGMS L3) și asociere cu DN15...")
 su_raster = rasterize(
-    [(geom, sid) for geom, sid in zip(su_gdf.geometry, su_gdf["slope_id"], strict=True)],
+    [
+        (geom, sid)
+        for geom, sid in zip(su_gdf.geometry, su_gdf["slope_id"], strict=False)
+    ],
     out_shape=dem.shape,
     transform=transform,
     fill=0,
@@ -311,7 +310,10 @@ su_gdf = su_gdf.merge(egms_stats, on="slope_id", how="left")
 su_gdf["egms_cells"] = su_gdf["egms_cells"].fillna(0).astype(int)
 
 su_gdf = gpd.sjoin_nearest(
-    su_gdf, edges_gdf[["edge_id", "geometry"]], how="left", distance_col="dist_to_dn15_m"
+    su_gdf,
+    edges_gdf[["edge_id", "geometry"]],
+    how="left",
+    distance_col="dist_to_dn15_m",
 ).drop(columns=["index_right", "raw_id"], errors="ignore")
 su_gdf = su_gdf.drop_duplicates(subset=["slope_id"]).reset_index(drop=True)
 su_gdf["dist_to_dn15_m"] = su_gdf["dist_to_dn15_m"].round(1)

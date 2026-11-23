@@ -24,36 +24,32 @@ def robust_norm(series, low_q=0.02, high_q=0.98, hard_cap=None):
     return ((s - lo) / (hi - lo)).clip(0.0, 1.0)
 
 
-# -------------------------------------------------------------------------
-# 1. Încărcare versanți (slope_id) și segmente DN15 (edge_id)
-# -------------------------------------------------------------------------
+# 1. Incarcare versanti (slope_id) si segmente DN15 (edge_id)
+
 print("1/4 Încărcare date geomorfologice și InSAR...")
 su = gpd.read_file(HILLSLOPES_PATH)
 edges = gpd.read_file(EDGES_PATH)
 
-# -------------------------------------------------------------------------
 # 2. Calcul indici de susceptibilitate (Geomorfologic + Cinematic EGMS)
-# -------------------------------------------------------------------------
+
 print("2/4 Calcul indice de susceptibilitate și expunere DN15...")
 
-# Curățăm eventualele artefacte de margine (>58 grade) la panta maximă
 slope_mean_n = robust_norm(su["slope_mean_deg"], 0.02, 0.98)
 slope_max_n = robust_norm(su["slope_max_deg"], 0.02, 0.98, hard_cap=58.0)
 slope_score = 0.65 * slope_mean_n + 0.35 * slope_max_n
 
-# Umiditate (TWI) și fragmentare/energie de relief (|TPI|)
 twi_score = robust_norm(su["twi_mean"], 0.02, 0.98)
 tpi_score = robust_norm(su["tpi_mean_m"].abs(), 0.02, 0.98)
 
-# Expoziție: versanții orientați spre Nord (0°/360°) rețin umiditatea și au îngheț-dezgheț intens
 northness = (np.cos(np.radians(su["aspect_mean_deg"].fillna(180.0))) + 1.0) / 2.0
 
-# Indice geomorfologic (0 - 1)
 su["morpho_index"] = (
-    0.50 * slope_score + 0.25 * twi_score + 0.15 * tpi_score + 0.10 * northness
+    0.50 * slope_score
+    + 0.25 * twi_score
+    + 0.15 * tpi_score
+    + 0.10 * northness
 ).round(4)
 
-# Indice cinematic EGMS L3 (0 - 1), normalizat față de pragul de 10 mm/an
 has_insar = su["egms_cells"] > 0
 vel_max_n = (su["vel_2d_max"] / 10.0).clip(0.0, 1.0)
 vel_mean_n = (su["vel_2d_mean"] / 4.0).clip(0.0, 1.0)
@@ -63,34 +59,33 @@ neutral_kin = float(kin_raw[has_insar].median()) if has_insar.any() else 0.25
 su["kinematic_index"] = np.where(has_insar, kin_raw, neutral_kin).round(4)
 su["insar_status"] = np.where(has_insar, "Acoperire EGMS", "Fără semnal (pădure)")
 
-# Susceptibilitate combinată (0 - 1)
 su["susceptibility_index"] = np.where(
     has_insar,
     0.55 * su["morpho_index"] + 0.45 * su["kinematic_index"],
     0.80 * su["morpho_index"] + 0.20 * su["kinematic_index"],
 ).round(4)
 
-# Factor de proximitate față de șoseaua DN15 (scade exponențial cu distanța)
 prox_factor = np.exp(-su["dist_to_dn15_m"] / 300.0)
 raw_hazard = su["susceptibility_index"] * (0.35 + 0.65 * prox_factor)
 su["hazard_score_100"] = (robust_norm(raw_hazard, 0.01, 0.99) * 100.0).round(1)
 
-# Clasificare în 5 clase de risc
 bins = [-0.1, 20.0, 40.0, 60.0, 80.0, 100.1]
-labels = ["1 - Foarte scăzut", "2 - Scăzut", "3 - Mediu", "4 - Ridicat", "5 - Foarte ridicat"]
+labels = [
+    "1 - Foarte scăzut",
+    "2 - Scăzut",
+    "3 - Mediu",
+    "4 - Ridicat",
+    "5 - Foarte ridicat",
+]
 su["clasa_risc"] = pd.cut(su["hazard_score_100"], bins=bins, labels=labels).astype(str)
 
-# -------------------------------------------------------------------------
-# 3. Verificare automată puncte istorice (dacă există în folderul data/)
-# -------------------------------------------------------------------------
+# 3. Verificare automata puncte istorice (dacă exista în folderul data/)
+
+keywords = ["hist", "istoric", "punct", "cimpoesu", "inventar", "alunec"]
 hist_candidates = [
     f
     for f in glob.glob(os.path.join("data", "*"))
-    if os.path.isfile(f)
-    and any(
-        k in os.path.basename(f).lower()
-        for k in ["hist", "istoric", "punct", "cimpoesu", "inventar", "alunec"]
-    )
+    if os.path.isfile(f) and any(k in os.path.basename(f).lower() for k in keywords)
 ]
 su["historical_hits"] = 0
 if hist_candidates:
@@ -107,7 +102,9 @@ if hist_candidates:
             )
             crs_in = "EPSG:3844" if hdf[lon_col].abs().max() > 180 else "EPSG:4326"
             hgdf = gpd.GeoDataFrame(
-                hdf, geometry=gpd.points_from_xy(hdf[lon_col], hdf[lat_col]), crs=crs_in
+                hdf,
+                geometry=gpd.points_from_xy(hdf[lon_col], hdf[lat_col]),
+                crs=crs_in,
             ).to_crs("EPSG:3844")
         else:
             hgdf = gpd.read_file(hfile).to_crs("EPSG:3844")
@@ -115,10 +112,9 @@ if hist_candidates:
         su_buf["geometry"] = su_buf.geometry.buffer(50)
         hits = gpd.sjoin(hgdf, su_buf, how="inner", predicate="within").groupby("slope_id").size()
         su["historical_hits"] = su["slope_id"].map(hits).fillna(0).astype(int)
-        in_high = hgdf.sjoin(
-            su[su["hazard_score_100"] >= 60][["geometry"]].assign(geometry=lambda d: d.buffer(50)),
-            predicate="within",
-        )
+        high_su = su[su["hazard_score_100"] >= 60][["geometry"]].copy()
+        high_su["geometry"] = high_su.geometry.buffer(50)
+        in_high = hgdf.sjoin(high_su, predicate="within")
         print(
             f"   -> Validare: {len(in_high)}/{len(hgdf)} puncte istorice "
             "pică în clasele Ridicat / Foarte ridicat!"
@@ -126,29 +122,23 @@ if hist_candidates:
     except Exception as e:
         print(f"   -> Nu am putut citi automat punctele istorice ({e}), continui fără validare.")
 
+# 4. Agregare risc pe segmentele de sosea DN15 (edge_id) si export
 # -------------------------------------------------------------------------
-# 4. Agregare risc pe segmentele de șosea DN15 (edge_id) și export
-# -------------------------------------------------------------------------
+
 print("3/4 Agregare expunere pe segmentele DN15 (edge_id)...")
 edges_buf = edges[["edge_id", "geometry"]].copy()
 edges_buf["geometry"] = edges_buf.geometry.buffer(250)
 
-edge_join = gpd.sjoin(
-    edges_buf,
-    su[
-        [
-            "slope_id",
-            "hazard_score_100",
-            "susceptibility_index",
-            "slope_mean_deg",
-            "vel_2d_max",
-            "historical_hits",
-            "geometry",
-        ]
-    ],
-    how="left",
-    predicate="intersects",
-)
+su_cols = [
+    "slope_id",
+    "hazard_score_100",
+    "susceptibility_index",
+    "slope_mean_deg",
+    "vel_2d_max",
+    "historical_hits",
+    "geometry",
+]
+edge_join = gpd.sjoin(edges_buf, su[su_cols], how="left", predicate="intersects")
 
 edge_stats = (
     edge_join.groupby("edge_id")
@@ -168,7 +158,6 @@ edges["hazard_max_100"] = edges["hazard_max_100"].fillna(0).round(1)
 edges["hazard_mean_100"] = edges["hazard_mean_100"].fillna(0).round(1)
 edges["clasa_risc_drum"] = pd.cut(edges["hazard_max_100"], bins=bins, labels=labels).astype(str)
 
-# Salvare fișiere finale
 su_sorted = su.sort_values(
     by=["hazard_score_100", "vel_2d_max"], ascending=[False, False]
 ).reset_index(drop=True)
@@ -184,9 +173,8 @@ edges_sorted.to_file(edges_out_gpkg, driver="GPKG")
 su_sorted.drop(columns=["geometry"]).to_csv(su_out_csv, index=False)
 edges_sorted.drop(columns=["geometry"]).to_csv(edges_out_csv, index=False)
 
-# -------------------------------------------------------------------------
-# 5. Generare hartă finală de risc (PNG)
-# -------------------------------------------------------------------------
+# 5. Generare harta finala de risc (PNG)
+
 print("4/4 Generare hartă finală de risc...")
 color_map = {
     "1 - Foarte scăzut": "#2b83ba",

@@ -53,8 +53,10 @@ gis = [
 # Person 3: Road Network Topology & Population Exposure
 network = [
     "pyarrow>=15.0",
-    "osmnx>=1.9",
+    "osmnx>=2.0,<3.0",
     "networkx>=3.2",
+    "scikit-learn>=1.3",
+    "pyproj>=3.6",
     "geopandas>=0.14",
     "rasterio>=1.3",
     "shapely>=2.0",
@@ -75,6 +77,10 @@ notebooks = [
 all = [
     "bicaz-lifeline[insar,gis,network,notebooks,dev]",
 ]
+
+[tool.hatch.build]
+# Legacy snapshots/cache stay local; only the maintained network package is distributed.
+exclude = ["src/bicaz_lifeline/network/ROSPIN/**"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/bicaz_lifeline"]

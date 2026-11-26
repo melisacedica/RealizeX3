@@ -1,0 +1,3 @@
+id,name,lat,lon,coordinate_source,service_type,service_source,address,notes
+bicaz_hospital,Bicaz hospital,46.920435,26.0871229,https://bicaz.cylex.ro/firma/spitalul+bicaz-559056.html,hospital_with_emergency_reception,https://www.spitalbicaz.ro/?page_id=438,Strada Barajului 31 Bicaz,Provisional directory map pin lists older street number 45. Official hospital address is 31. Vehicle entrance needs verification.
+targu_neamt_hospital,Târgu Neamț hospital,47.20806,26.35892,https://mapcarta.com/W1476177822,hospital_with_emergency_reception,https://spital-tirguneamt.ro/servicii-medicale,Ștefan cel Mare 35 Târgu Neamț,OSM administrative building on hospital campus at official address. Proxy for hospital access. Emergency vehicle entrance needs verification.

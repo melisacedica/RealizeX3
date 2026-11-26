@@ -22,8 +22,14 @@
 ---
 
 ## Person 3 — Road Network Topology & Population Exposure (Network Science Lead)
-- [ ] Build directed, travel-time-weighted OSMnx/NetworkX road graph extending beyond the lake catchment for realistic detours.
-- [ ] Overlay settlements, emergency facilities, and GHSL (GHS-POP) population grids.
-- [ ] **Deliverable 3.1**: Working NetworkX graph & exported `edge_id` layer (`data/shared/road_edges.gpkg`).
-- [ ] **Deliverable 3.2**: Population-weighted road network map (`outputs/maps/p3_network_population_map.*`).
-- [ ] **Deliverable 3.3**: Preliminary DN15 road-closure simulation & initial LII metrics (`outputs/reports/p3_preliminary_closure_sim.*`).
+- [x] Build directed, travel-time-weighted OSMnx/NetworkX road graph extending beyond the lake catchment for realistic detours.
+- [x] Overlay settlements, emergency facilities, and GHSL (GHS-POP) population grids.
+- [x] **Deliverable 3.1**: Working NetworkX graph & exported `edge_id` layer (`data/shared/road_edges.gpkg`).
+- [x] **Deliverable 3.2**: Population-weighted road network map (`outputs/maps/p3_network_population_map.*`).
+- [x] **Deliverable 3.3**: Preliminary DN15 road-closure simulation & initial LII metrics (`outputs/reports/p3_preliminary_closure_sim.*`).
+
+Computed on the saved pilot graph using GHSL 2020. See
+[Person 3 population results](NETWORK_POPULATION_RESULTS.md) for the ten scenarios,
+allocation exclusions and LII sensitivity. These are preliminary artifacts;
+larger-extent detours, passability, service locations and scenario assumptions
+still require validation. Final Models A–D rankings await the team hazard/exposure inputs.

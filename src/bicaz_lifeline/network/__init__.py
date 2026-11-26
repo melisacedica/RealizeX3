@@ -1,4 +1,4 @@
-"""Person 3 — Road Network Topology & Population Exposure (Network Science Lead).
+"""Person 3 road graphs, physical-link closures and service-accessibility analysis.
 
-Feel free to expand, rename, or reorganize submodules as needed.
+Run ``python -m bicaz_lifeline.network --help`` for the supported workflows.
 """

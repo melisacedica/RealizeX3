@@ -1,0 +1,2 @@
+# Install the canonical package and its network dependencies from this directory.
+-e ../../../../..[network]

@@ -1,0 +1,5 @@
+# Preserve local prototype artifacts without packaging/committing the data archive.
+/slope_network_starter.zip
+/slope_network_starter/cache/
+/slope_network_starter/outputs/
+/slope_network_starter/data/

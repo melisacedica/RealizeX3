@@ -1,4 +1,4 @@
-"""Unit and integration tests for Person 1 (InSAR & Hydrological DSP)."""
+"""Unit and integration tests for InSAR & hydrological signal processing."""
 
 from __future__ import annotations
 
@@ -31,11 +31,14 @@ from bicaz_lifeline.insar_hydro.models import (
     compute_model_b_velocity,
     compute_model_c_changepoints,
     compute_model_d_hydro_wtc,
+    evaluate_model_sensitivity,
+    load_slope_units,
 )
 from bicaz_lifeline.insar_hydro.viz import (
     plot_dual_axis_displacement_rainfall,
     plot_egms_point_map,
     plot_era5_hydrology_overview,
+    plot_model_comparison_summary,
     plot_wtc_scalogram,
 )
 
@@ -360,3 +363,158 @@ def test_provisional_hotspot_clustering() -> None:
     out = assign_provisional_hotspot_units(pd.DataFrame(pts_rows))
     assert set(out["slope_id"]) == {"SU_HS_01", "SU_HS_02", "SU_CTRL_01"}
     assert out.loc[out["slope_id"] == "SU_HS_01", "slope_label"].iloc[0] == "Hangu / Ruginești"
+
+
+def test_load_slope_units_gpkg_spatial_join_and_forest_fallback(tmp_path: Path) -> None:
+    import geopandas as gpd
+    from shapely.geometry import LineString, box
+
+    # Build multi-layer GeoPackage in EPSG:3844 with road layer first to verify layer resolution
+    gpkg_path = tmp_path / "dn15_slopes_3844.gpkg"
+    roads = gpd.GeoDataFrame(
+        {"edge_id": [1]},
+        geometry=[LineString([(580000.0, 610000.0), (585000.0, 610000.0)])],
+        crs="EPSG:3844",
+    )
+    roads.to_file(gpkg_path, layer="dn15_road_segments", driver="GPKG")
+
+    # Poly 1: 4 km x 4 km (large basin), Poly 2: 200 m x 200 m (narrow), Poly 3: forested (0 pts)
+    polys = gpd.GeoDataFrame(
+        {
+            "slope_id": [1, 2, 3],
+            "morpho_index": [0.42, 0.55, 0.68],
+        },
+        geometry=[
+            box(580000.0, 610000.0, 584000.0, 614000.0),
+            box(586000.0, 610000.0, 586200.0, 610200.0),
+            box(590000.0, 610000.0, 591000.0, 611000.0),
+        ],
+        crs="EPSG:3844",
+    )
+    polys.to_file(gpkg_path, layer="candidate_slopes", driver="GPKG")
+
+    loaded_su = load_slope_units(gpkg_path)
+    assert list(loaded_su["slope_id"]) == ["1", "2", "3"]
+    assert np.allclose(loaded_su["H_A"].to_numpy(), [0.42, 0.55, 0.68])
+
+    # Build EGMS scatterers in EPSG:3844 and convert to WGS84 + EPSG:3035
+    dates = pd.date_range("2021-01-01", "2024-01-01", freq="12D")
+    dcols = [d.strftime("%Y%m%d") for d in dates]
+    t_yr = (dates - dates[0]).days.to_numpy(dtype=float) / 365.25
+
+    pt_specs: list[tuple[str, float, float, float]] = []
+    # 20 quiet points + 4 clustered -10 mm/yr active landslide points inside Poly 1
+    for i in range(20):
+        pt_specs.append((f"Q_{i}", 580500.0 + 150.0 * i, 611000.0, -0.3))
+    for i in range(4):
+        pt_specs.append((f"ACT_{i}", 581000.0 + 60.0 * i, 613000.0, -10.0))
+    # 1 interior + 1 boundary point 30 m east of Poly 2 (within 50 m L3 half-cell snap)
+    pt_specs.append(("N_IN", 586100.0, 610100.0, -4.0))
+    pt_specs.append(("N_EDGE", 586230.0, 610100.0, -4.0))
+    # 1 far point outside all polygons (> 50 m away)
+    pt_specs.append(("FAR", 588000.0, 615000.0, -2.0))
+
+    pts_3844 = gpd.GeoDataFrame(
+        {"pid": [p[0] for p in pt_specs], "vel": [p[3] for p in pt_specs]},
+        geometry=gpd.points_from_xy([p[1] for p in pt_specs], [p[2] for p in pt_specs]),
+        crs="EPSG:3844",
+    ).to_crs("EPSG:4326")
+
+    rows = []
+    for _, r in pts_3844.iterrows():
+        lon, lat = float(r.geometry.x), float(r.geometry.y)
+        e_v, n_v = wgs84_to_epsg3035(lon, lat)
+        v = float(r["vel"])
+        row = {
+            "pid": str(r["pid"]),
+            "easting": float(e_v),
+            "northing": float(n_v),
+            "lon": lon,
+            "lat": lat,
+            "vel_2d": abs(v),
+            "mean_velocity": v,
+            "rmse": 1.2,
+        }
+        for dc, t in zip(dcols, t_yr, strict=True):
+            row[dc] = round(v * t, 2)
+        rows.append(row)
+
+    egms_df = pd.DataFrame(rows)
+    slope_meta, slope_ts = aggregate_by_slope_unit(egms_df, slope_units=gpkg_path)
+    meta_idx = slope_meta.set_index("slope_id")
+
+    assert set(meta_idx.index) == {"1", "2", "3"}
+    assert int(meta_idx.loc["1", "n_egms_points"]) == 24
+    assert int(meta_idx.loc["1", "n_core_points"]) == 4
+    assert int(meta_idx.loc["2", "n_egms_points"]) == 2
+    assert int(meta_idx.loc["3", "n_egms_points"]) == 0
+    assert meta_idx.loc["3", "insar_coverage"] == "prior_fallback"
+
+    era5 = _make_synthetic_era5("2020-12-01", "2024-02-01")
+    aligned = align_rainfall_to_revisits(era5, pd.DatetimeIndex(slope_ts.index))
+    mod_b = compute_model_b_velocity(slope_ts)
+    mod_c, _ = compute_model_c_changepoints(slope_ts)
+    mod_d, _ = compute_model_d_hydro_wtc(slope_ts, aligned, n_surrogates=10)
+    hazards = build_slope_hazards_table(slope_meta, mod_b, mod_c, mod_d, allow_null_ha=False)
+    validate_slope_hazards(hazards, allow_null_ha=False)
+
+    h_idx = hazards.set_index("slope_id")
+    # Kinematic core avoids washing out Poly 1's -10 mm/yr cluster with 20 quiet points
+    assert h_idx.loc["1", "mean_vel_mm_yr"] < -7.0
+    # Forested 0-scatterer Poly 3 retains static terrain prior H_A=0.68 across Models B-D
+    assert np.isclose(h_idx.loc["3", "H_A"], 0.68)
+    assert np.isclose(h_idx.loc["3", "H_B"], 0.68)
+    assert np.isclose(h_idx.loc["3", "H_C"], 0.68)
+    assert np.isclose(h_idx.loc["3", "H_D"], 0.68)
+    assert pd.isna(h_idx.loc["3", "mean_vel_mm_yr"])
+
+
+def test_model_sensitivity_and_parquet_export(tmp_path: Path) -> None:
+    era5 = _make_synthetic_era5("2020-01-01", "2023-12-31")
+    s1_dates = pd.date_range("2020-02-01", "2023-12-20", freq="6D", name="date")
+    t_yr = (s1_dates - s1_dates[0]).days.to_numpy(dtype=float) / 365.25
+    aligned = align_rainfall_to_revisits(era5, s1_dates, windows_days=(7, 14, 30, 60))
+    rain_30 = aligned["rain_cum_30d"].to_numpy(dtype=float)
+    pulse = np.cumsum(np.maximum(rain_30 - np.percentile(rain_30, 55), 0.0)) * (6.0 / 365.25) / 25.0
+
+    rng = np.random.default_rng(11)
+    slope_ts = pd.DataFrame(
+        {
+            "1": -8.0 * t_yr - 2.0 * pulse + rng.normal(0.0, 0.25, size=len(t_yr)),
+            "2": -5.0 * t_yr + rng.normal(0.0, 0.30, size=len(t_yr)),
+            "3": rng.normal(0.0, 0.50, size=len(t_yr)),
+        },
+        index=s1_dates,
+    )
+    slope_meta = pd.DataFrame(
+        {
+            "slope_id": ["1", "2", "3", "4"],
+            "slope_label": ["Hangu", "Bicaz", "Control", "Forest"],
+            "n_egms_points": [20, 10, 15, 0],
+            "insar_coverage": ["egms_observed", "egms_observed", "egms_observed", "prior_fallback"],
+            "centroid_lon": [26.06, 26.02, 25.97, 26.08],
+            "centroid_lat": [47.03, 46.94, 47.10, 46.96],
+            "H_A": [0.55, 0.45, 0.30, 0.72],
+        }
+    )
+
+    mod_b = compute_model_b_velocity(slope_ts)
+    mod_c, _ = compute_model_c_changepoints(slope_ts)
+    mod_d, _ = compute_model_d_hydro_wtc(slope_ts, aligned, n_surrogates=10)
+    hazards = build_slope_hazards_table(slope_meta, mod_b, mod_c, mod_d, allow_null_ha=False)
+
+    comp_df, sens_df = evaluate_model_sensitivity(
+        slope_ts, era5, hazards, windows_days=(7, 14, 30, 60), n_surrogates=8
+    )
+    assert set(comp_df["scope"]) == {"egms_observed", "all_slopes"}
+    assert len(comp_df[comp_df["scope"] == "egms_observed"]) == 6
+    assert set(sens_df["window_days"].unique()) == {7, 14, 30, 60}
+
+    fig_path = plot_model_comparison_summary(hazards, sens_df, tmp_path / "model_comp.png")
+    assert fig_path.exists() and fig_path.stat().st_size > 100
+
+    pq_path = tmp_path / "slope_hazards.parquet"
+    hazards.to_parquet(pq_path, index=False)
+    reloaded = pd.read_parquet(pq_path)
+    assert all(isinstance(v, str) for v in reloaded["slope_id"])
+    validate_slope_hazards(reloaded, allow_null_ha=False)

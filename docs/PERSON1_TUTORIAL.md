@@ -1,6 +1,6 @@
 # Bicaz Lifeline Masterclass: From Satellite Radar Physics to Non-Stationary Landslide Hazard Scoring
 
-Welcome to your complete guide to the **`bicaz-lifeline`** project and everything inside **Person 1 — InSAR & Hydrological Signal Processing (`insar_hydro`)**.
+Welcome to your complete guide to the **`bicaz-lifeline`** project and everything inside **InSAR & Hydrological Signal Processing (`insar_hydro`)**.
 
 By the end of this tutorial, you will not only know **where every line of code lives**, you will understand **the radar physics, geodesy, hydrology, statistics, and wavelet DSP** behind every decision — and you will be able to defend every plot, equation, and threshold in front of a technical jury or project team.
 
@@ -83,20 +83,20 @@ If three people write scripts into one messy folder, two things happen by Week 2
 3. **Single Source of Truth Config** ([study_area.yaml](../configs/study_area.yaml) & [config.py](../src/bicaz_lifeline/config.py)):
    - Everyone shares the same Bicaz bounding box (`[25.85, 46.88, 26.20, 47.18]`), temporal span (`2020-01-01` to `2025-12-31`), and QA defaults.
 4. **Git Discipline & Breathing Room**:
-   - `data/` and `outputs/` are **gitignored** ([.gitignore](../.gitignore)) so 300 MB ZIP archives never bloat Git history.
-   - `main` holds the shared skeleton; our Person 1 work lives cleanly on branch `p1/week1-pipeline`, leaving [`geomorph/`](../src/bicaz_lifeline/geomorph) and [`network/`](../src/bicaz_lifeline/network) completely untouched for your two teammates.
+   - `data/` and `outputs/` are **gitignored** ([.gitignore](../.gitignore)) so large raw ZIP archives never bloat Git history.
+   - Each workstream (`insar_hydro/`, `geomorph/`, `network/`) remains cleanly decoupled behind `data/shared/` contracts (`slope_id` and `edge_id`).
 
-### 1.3 Person 1 File Map
+### 1.3 Module File Map
 
 | Module | What It Owns | Entry Functions |
 | :--- | :--- | :--- |
 | [egms.py](../src/bicaz_lifeline/insar_hydro/egms.py) | Geodesy (EPSG:3035), chunked ZIP/CSV loading, L3 U+E 2D projection, QA filtering | `load_egms_by_product`, `combine_l3_vertical_east_west`, `quality_filter_egms` |
-| [era5.py](../src/bicaz_lifeline/insar_hydro/era5.py) | Open-Meteo / CDS retrieval, causal antecedent rainfall & soil moisture alignment | `fetch_era5_land_openmeteo`, `align_rainfall_to_revisits`, `summarize_era5_hydrology` |
-| [models.py](../src/bicaz_lifeline/insar_hydro/models.py) | Hotspot clustering, slope aggregation, Models B, C, D (CWT/WTC), contract export | `assign_provisional_hotspot_units`, `compute_model_b_velocity`, `compute_model_c_changepoints`, `compute_model_d_hydro_wtc` |
-| [viz.py](../src/bicaz_lifeline/insar_hydro/viz.py) | PNG & Leaflet HTML maps, dual-axis hydro-displacement plots, WTC scalograms | `plot_egms_point_map`, `plot_dual_axis_displacement_rainfall`, `plot_wtc_scalogram` |
-| [feasibility.py](../src/bicaz_lifeline/insar_hydro/feasibility.py) | Quantitative `GO`/`CONDITIONAL GO`/`NO-GO` logic & Markdown verdict generator | `evaluate_bicaz_feasibility`, `write_feasibility_report` |
-| [cli.py](../src/bicaz_lifeline/insar_hydro/cli.py) | Orchestrates the end-to-end pipeline from raw files to reports & shared outputs | `run_pipeline`, `main` |
-| [test_insar_hydro.py](../tests/test_insar_hydro.py) | Automated unit & synthetic recovery tests for every math & I/O step | 7 test functions (13 total tests with [test_contracts.py](../tests/test_contracts.py)) |
+| [era5.py](../src/bicaz_lifeline/insar_hydro/era5.py) | Multi-station Open-Meteo / CDS retrieval, causal antecedent rainfall & nearest-station alignment | `fetch_era5_land_openmeteo`, `align_rainfall_to_revisits`, `select_nearest_station_hydro` |
+| [models.py](../src/bicaz_lifeline/insar_hydro/models.py) | Hillslope polygon join, kinematic core extraction, Models B/C/D (CWT/WTC), sensitivity & contract export | `load_slope_units`, `aggregate_by_slope_unit`, `compute_model_b_velocity`, `compute_model_c_changepoints`, `compute_model_d_hydro_wtc`, `evaluate_model_sensitivity` |
+| [viz.py](../src/bicaz_lifeline/insar_hydro/viz.py) | PNG & Leaflet HTML maps with hillslope overlays, dual-axis plots, WTC scalograms & A–D comparison plots | `plot_egms_point_map`, `plot_dual_axis_displacement_rainfall`, `plot_wtc_scalogram`, `plot_model_comparison_summary` |
+| [feasibility.py](../src/bicaz_lifeline/insar_hydro/feasibility.py) | Quantitative coverage gates & Markdown hazard report generator | `evaluate_bicaz_feasibility`, `write_feasibility_report` |
+| [cli.py](../src/bicaz_lifeline/insar_hydro/cli.py) | Orchestrates the end-to-end pipeline from raw files + hillslope polygons to Parquet handoff & reports | `run_pipeline`, `main` |
+| [test_insar_hydro.py](../tests/test_insar_hydro.py) | Automated unit, spatial-join, forest-fallback, and synthetic recovery tests | Full pytest suite with [test_contracts.py](../tests/test_contracts.py) |
 
 ---
 
@@ -219,18 +219,16 @@ Sentinel-1 passes Bicaz every **6 days** (`2020-12-09`, `2020-12-15`, ..., `2025
 
 ## Part 4 — From Pixels to Hillslope Units (`models.py`)
 
-### 4.1 The Dilution Pitfall & Spatial Clustering
+### 4.1 Hillslope Polygon Spatial Join, Dilution Prevention & Canopy Fallback
 
-Eventually, **Person 2** will deliver geomorphological hillslope polygons (`data/shared/slope_units.gpkg` with `slope_id`), and [`_spatial_join_slope_units`](../src/bicaz_lifeline/insar_hydro/models.py#L148-L201) will automatically join EGMS points into each polygon.
+When geomorphological hillslope polygons are supplied (`data/shared/slope_units.gpkg` or `data/processed/p2_geomorph/dn15_geomorphology_hazard_3844.gpkg`, layer `candidate_slopes`), [`load_slope_units`](../src/bicaz_lifeline/insar_hydro/models.py) normalizes `slope_id` to string IDs, extracts static terrain susceptibility `H_A` (`morpho_index` in `[0, 1]`), and [`_spatial_join_slope_units`](../src/bicaz_lifeline/insar_hydro/models.py) performs a two-stage non-duplicating match:
 
-Until then, **what happens if you blindly divide Bicaz's 5,361 points into 5 big geographic bins?**
-Out of 5,361 pixels, **5,215 are stable** (`|v| < 5 mm/yr`). Averaging 10 active landslide pixels at Hangu with 1,000 stable valley pixels erases the `-8.8 mm/yr` landslide down to `-0.1 mm/yr`!
+1. **Exact interior join (`predicate="within"`)** assigns interior scatterers to their containing polygon.
+2. **Half-cell boundary snap (`max_distance=50 m`)** captures unassigned 100 m EGMS L3 cell centroids straddling narrow road-cut slopes without double-counting any `pid` across adjacent valley walls.
+3. **Sub-catchment kinematic core extraction (`_select_kinematic_core`)**: Large semi-basins along DN15 span tens of km² where >95% of pixels sit on stable valley terraces. Averaging 10 active landslide pixels with 2,500 stable town pixels would wash out a `-9 mm/yr` slope into `-0.1 mm/yr`. For polygons with `> 15` scatterers, `aggregate_by_slope_unit` records the full whole-polygon scatterer count `n_egms_points`, while extracting the dominant coherent active cluster (`1,500 m` complete-linkage diameter in EPSG:3035) to represent the slope's displacement time series cleanly.
+4. **Forest canopy static-prior fallback**: Dense spruce forest blocks C-band radar (`n_egms_points = 0`). Rather than scoring radar-blind slopes as `0.0` (false safety), `build_slope_hazards_table` retains all hillslope units and sets `H_B = H_C = H_D = H_A` with `insar_coverage = "prior_fallback"`, leaving velocity/WTC diagnostics as `NaN`.
 
-To prevent dilution during Week 1, [`assign_provisional_hotspot_units`](../src/bicaz_lifeline/insar_hydro/models.py#L49-L116) does the following when `len(egms_points) >= 200` and `slope_units is None`:
-1. Filters active pixels with `vel_2d >= 5.0 mm/yr` (`146` pixels in Bicaz).
-2. Runs **complete-linkage hierarchical clustering** (`scipy.cluster.hierarchy.fclusterdata`) directly on metric EPSG:3035 `(easting, northing)` coordinates with a maximum cluster diameter of **`1,500 m`** (`cluster_dist_m=1500.0`). Complete linkage guarantees every pair of pixels inside one provisional hotspot is within 1.5 km of every other pixel in that cluster!
-3. Keeps clusters with `>= 3` pixels, ranks them by `n_pts × mean(|v|)`, and selects the top 8 hotspots (`SU_HS_01`..`SU_HS_08`), naming each after its nearest Bicaz locality (`_nearest_locality`).
-4. Extracts **`SU_CTRL_01`**: the 25 lowest-velocity, lowest-RMSE stable pixels as an explicit zero-motion control group so we can verify Models B, C, and D don't cry wolf on stable ground!
+When no hillslope GeoPackage is provided, [`assign_provisional_hotspot_units`](../src/bicaz_lifeline/insar_hydro/models.py) automatically clusters active pixels (`vel_2d >= 5.0 mm/yr`) into `1,500 m` kinematic clusters (`SU_HS_01`..`SU_HS_08`) plus a stable zero-motion control group (`SU_CTRL_01`).
 
 ### 4.2 Inverse-RMSE² Weighted Aggregation (`aggregate_by_slope_unit`)
 
@@ -527,17 +525,17 @@ Run `pytest -v` and open [`test_insar_hydro.py`](../tests/test_insar_hydro.py) t
 **Q4: Why does `SU_CTRL_01` (Stable Control) still show `max_wtc_coherence = 0.807`?**
 > **A:** Because Wavelet Coherence is scale-normalized (like correlation, independent of amplitude!), even a tiny `0.1 mm` seasonal thermal expansion of concrete or bridges oscillates at a `64d` or `365d` period with small random alignment to rainfall — notice its `wtc_sig_area_frac` is tiny (`0.046` vs `0.114` for `SU_HS_01` and `0.460` in strongly elastic demo slopes). That is exactly why `H_D` includes `activity_gate = disp_range / (disp_range + 4.0)`, keeping `SU_CTRL_01`'s final `H_D = 0.193` (and `H_B = 0.000`) well below real active landslides (`0.49–0.52`).
 
-**Q5: Why did you cluster `SU_HS_01..08` instead of averaging all pixels in 5 big rectangular boxes?**
-> **A:** In Bicaz, 97.3% of L3 pixels (`5,215 / 5,361`) are stable valley floors and towns. Averaging 10 active landslide pixels with 1,000 stable pixels would wash out `-8.8 mm/yr` into `-0.1 mm/yr`. Complete-linkage metric clustering (`1,500 m` diameter in EPSG:3035) preserves localized landslide kinematics during Week 1 and automatically switches to **Person 2's geomorphological `slope_units.gpkg`** the moment it is delivered.
+**Q5: Why do we extract a kinematic core inside large hillslope polygons instead of averaging every pixel in a 100 km² catchment?**
+> **A:** Across DN15 semi-basins, >95% of L3 pixels sit on stable valley floors and towns. Averaging 10 active landslide pixels with 2,500 stable pixels would wash out `-8.8 mm/yr` into `-0.1 mm/yr`. Complete-linkage metric clustering (`1,500 m` diameter in EPSG:3035) inside polygons with `> 15` scatterers preserves localized landslide kinematics while still reporting the exact whole-polygon scatterer count (`n_egms_points`).
 
 **Q6: How does Open-Meteo `era5_seamless` compare to official Copernicus CDS `reanalysis-era5-land`?**
 > **A:** It serves the exact ECMWF ERA5-Land 9 km volumetric soil moisture layers (`0–7`, `7–28`, `28–100 cm`) blended seamlessly with ERA5 precipitation, without requiring CDS queue wait times or API tokens. And [`fetch_era5_land_cds`](../src/bicaz_lifeline/insar_hydro/era5.py#L125-L163) is already built in [`era5.py`](../src/bicaz_lifeline/insar_hydro/era5.py) if we want native NetCDFs later.
 
-**Q7: How do Person 1's outputs feed into Person 2 and Person 3?**
-> **A:** Person 1 outputs `data/shared/slope_hazards.csv` (validated by [`validate_slope_hazards`](../src/bicaz_lifeline/contracts.py#L93-L105)) containing normalized `[0, 1]` hazard scores `H_B`, `H_C`, `H_D` keyed on `slope_id`. Person 2 delivers `slope_units.gpkg` (which we join directly) plus `slope_edge_links.parquet` (`slope_id -> edge_id` with uncertainty class). Person 3 multiplies `H_A..H_D` by each road link's **Lifeline Isolation Index (LII)** to prove whether physics-informed Models C and D rank critical DN15 bottlenecks better than static Model A or linear Model B.
+**Q7: How do InSAR hazard outputs feed into downstream road-network criticality ranking?**
+> **A:** The pipeline exports `data/shared/slope_hazards.parquet` (and `.csv`, validated by [`validate_slope_hazards`](../src/bicaz_lifeline/contracts.py#L93-L105)) containing normalized `[0, 1]` hazard scores `H_A`, `H_B`, `H_C`, `H_D` keyed on string `slope_id` for every geomorphological hillslope unit (including static-prior fallback on `0`-scatterer forested slopes). Combined with `slope_edge_links.parquet` (`slope_id -> edge_id` exposure mapping) and road-network **Lifeline Isolation Index (LII)** consequences, the ranking engine directly compares Models A, B, C, and D.
 
-**Q8: What is one real limitation of our Week 1 result that we should be honest about?**
-> **A:** Two things: (1) L3 Ortho is gridded at **100 m** and excludes dense forests, so small narrow road-cut rockfalls right on the DN15 asphalt need **L2B (20 m)** scatterers + Person 2's historical inventory (`73` Cimpoeșu 2025 points); (2) our `SU_HS_*` clusters are provisional kinematic groupings until Person 2 delivers geomorphological `slope_id` polygons — once `data/shared/slope_units.gpkg` drops in, a single command re-scores every physical hillslope automatically.
+**Q8: What is one real limitation of our current L3 + DEM hillslope result that we should be honest about?**
+> **A:** Two things: (1) EGMS L3 Ortho is gridded at **100 m** and loses coherence over dense spruce canopies (`24/38` forested hillslope units rely on static terrain prior `H_A`), so narrow road-cut rockfalls right on the DN15 asphalt benefit from adding **L2B (20 m)** scatterers + documented historical impact locations (`Cimpoeșu, 2025`); (2) several semi-basin polygons span large valley walls, so sub-catchment kinematic core extraction is essential to avoid diluting localized creep signals.
 
 ---
 
@@ -547,9 +545,9 @@ Run `pytest -v` and open [`test_insar_hydro.py`](../tests/test_insar_hydro.py) t
 # Run full unit & contract test suite
 .venv/bin/pytest -v
 
-# Re-run full Person 1 pipeline on real EGMS + ERA5-Land
+# Run full corridor hazard pipeline against delineated DN15 hillslope units
 .venv/bin/python -m bicaz_lifeline.insar_hydro.cli
 
-# Re-run once Person 2 delivers slope_units.gpkg
-.venv/bin/python -m bicaz_lifeline.insar_hydro.cli --slope-units data/shared/slope_units.gpkg
+# Refresh multi-station ERA5-Land forcing and score a custom GeoPackage
+.venv/bin/python -m bicaz_lifeline.insar_hydro.cli --fetch-era5 --slope-units data/shared/slope_units.gpkg
 ```

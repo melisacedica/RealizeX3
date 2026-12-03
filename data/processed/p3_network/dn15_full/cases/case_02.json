@@ -1,0 +1,46 @@
+{
+  "graph_sha256": "2229e39c986d50f75761cfe6e72efed7b6e2551aea196c31f324ef27c9f61eae",
+  "metrics": {
+    "scenario_id": "single_282320566_6333478821_0",
+    "kind": "single_link",
+    "n_closed_edges": 1,
+    "delay_cap_min": 60.0,
+    "baseline_reachable_origins": 961,
+    "baseline_unreachable_origins": 0,
+    "newly_unreachable_origins": 1,
+    "mean_delay_min_unweighted": 0.202142335195519,
+    "lii": 0.003285026371324,
+    "isolated_pop": 1.550899982452393,
+    "baseline_served_pop": 23207.739499659743,
+    "baseline_unserved_pop": 0.0,
+    "mean_delay_min": 0.193104876240948,
+    "assessed_population": 23207.739499659743,
+    "population_basis": "origin_population",
+    "impact_profile": "3205926480397a74616bdc490c636944a16400d01a1eb84b0a0497861730e34d",
+    "rank_lii": 75,
+    "rank_isolated_pop": 1,
+    "selection_reason": "Largest newly service-isolated population"
+  },
+  "example_route": {
+    "origin_id": "POP_NODE_282320566",
+    "node": 282320566,
+    "lon": 25.9700281,
+    "lat": 47.0895749,
+    "population": 1.5508999824523926,
+    "selection": "Largest newly service-isolated population origin",
+    "baseline": {
+      "facility_id": "bicaz_hospital",
+      "facility": "Bicaz hospital",
+      "minutes": 40.15806551398018
+    },
+    "closure": {
+      "facility_id": null,
+      "facility": null,
+      "minutes": null
+    }
+  },
+  "closed_edge_ids": [
+    "282320566_6333478821_0"
+  ],
+  "delay_cap_min": 60
+}

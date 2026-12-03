@@ -1,0 +1,59 @@
+{
+  "kind": "slope_integration",
+  "graph_sha256": "2229e39c986d50f75761cfe6e72efed7b6e2551aea196c31f324ef27c9f61eae",
+  "source_revision": "658f0ae27d09698a225e3c29f8565fe32814210f",
+  "source_slope_layer": "candidate_slopes",
+  "source_links_origin": "regenerated_producer_script",
+  "inputs": {
+    "source_links": {
+      "file": "slope_edge_links.parquet",
+      "sha256": "b3c5429329adb12dc667706ac0895ccf65a854bd4c5fc79afca50d895a828b44"
+    },
+    "source_slopes": {
+      "file": "dn15_geomorphology_hazard_3844.gpkg",
+      "sha256": "21c790ca480aeffe057704c8e0e3284d751f96ed039c50b9ceda4ea7ffa91c3e"
+    },
+    "road_edges": {
+      "file": "road_edges.gpkg",
+      "sha256": "3ebf7ef6e21800b7002d5b2b0f24af53710f8b3d0eea5dc43eb583a1cfbb49b1"
+    },
+    "road_manifest": {
+      "file": "road_edges.manifest.json",
+      "sha256": "d0d1778c717d7dd605f14c3d835b256bd39572972566df7ac046d9dd04211204"
+    },
+    "edge_metrics": {
+      "file": "edge_metrics.csv",
+      "sha256": "89290e6ad02b8858fc838e1cf160579b3949d2ddf4b390a0dccf2573ac9ba8e0"
+    },
+    "sweep_manifest": {
+      "file": "run.json",
+      "sha256": "dc53629ab44f07a3a2523c034d23a9bcee1ba412c0f9a06b36f692daba197fdc"
+    },
+    "source_script": {
+      "file": "05_slope_to_road_crosswalk.py",
+      "sha256": "7ca808baf1c36f20c1240a61fda27fcc52ef92cb5cf8c75365215ceb65a7a0a5"
+    }
+  },
+  "slope_id_policy": "Integers become decimal strings; existing strings stay verbatim.",
+  "slope_catalog_crs": "EPSG:3844",
+  "exposure_policy": {
+    "formula": "clip(exp(-dist_to_edge_m / 100) * (0.4 + 0.6 * contact_ratio), 0.01, 1)",
+    "distance_scale_m": 100.0,
+    "minimum_weight": 0.01,
+    "category_policy": "Preserve producer contract categories. Legacy low/medium/high confidence labels use indirect_or_uncertain without inferring physical exposure.",
+    "review_status": "pending_physical_exposure_review",
+    "source_confidence_used_in_weight": false,
+    "source_hazard_used_in_weight": false,
+    "interpretation": "Provisional geometry proxy; not runout evidence or failure probability."
+  },
+  "source_snapshot_status": "No source graph manifest supplied; current foreign keys and topology fields checked against the shared road snapshot.",
+  "risk_rankings": "not_computed; model hazard scores are not required for this workflow",
+  "outputs_sha256": {
+    "assessed_slope_links.parquet": "442e9fb74da606c2550f81742e0d16b3a18cb397976771b0181324acd407a2d6",
+    "edge_coverage.csv": "59c82d232710aa83bb2ab04dadc2c1a11516da8542f7d3a8f7a198ae7ba09e7b",
+    "slope_catalog.gpkg": "373adbdc7cb0722c55494028312fb550174c86959d87f87a2d092011476e6eea",
+    "slope_coverage.csv": "c287f141e619707028bec4f217cce3a1e89dd2c9eb1491b0af27cf88b4d60ea7",
+    "slope_edge_links.parquet": "809e12165b74d6bec66a4c6b19287b947392d184572413c93c92bd12d55ccaa7",
+    "summary.json": "b4c4feda412b61f1ae8ec08c8496eb8d8708f6260455b53eedbfe3b75a1197ac"
+  }
+}

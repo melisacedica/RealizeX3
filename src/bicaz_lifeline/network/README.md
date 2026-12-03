@@ -108,8 +108,9 @@ observations and source limitations.
 
 ## Implementation and verification
 
-The next analysis stage is available through `population`, `scenarios`, `sweep`
-and `rank`. See [`docs/NETWORK_ANALYSIS.md`](../../../docs/NETWORK_ANALYSIS.md)
+The next analysis stage is available through `population`, `scenarios`, `sweep`,
+`rank`, `case-maps` and `integrate-slopes`.
+See [`docs/NETWORK_ANALYSIS.md`](../../../docs/NETWORK_ANALYSIS.md)
 for the LII definition, population allocation, exposure assumptions and commands.
 Run the current unweighted pilot without external population or hazard inputs:
 
@@ -125,7 +126,8 @@ MPLBACKEND=Agg python -m bicaz_lifeline.network sweep
 | `simulation.py` | Physical-link closures, reachability, pair routes and service summaries |
 | `scenarios.py`, `consequences.py` | Correlated footprints, multi-scenario sweeps and LII sensitivity |
 | `workflows.py`, `viz.py`, `cli.py` | File outputs, maps and command-line entry points |
-| `evaluation.py`, `analysis.py` | Validated team joins, Models A–D rankings and analysis commands |
+| `assessment.py`, `evaluation.py`, `analysis.py` | Case reviews, validated team joins, model rankings and analysis commands |
+| `slope_integration.py` | Provisional P2 crosswalk adaptation, source evidence and consequence coverage |
 
 ```bash
 pytest
@@ -150,12 +152,25 @@ beyond the 1 km snap threshold. The population map and all ten scenarios' LII an
 and `outputs/reports/p3_preliminary_closure_sim.md` for the results and limitations.
 The earlier unweighted run is retained under `data/processed/p3_network/scenarios_unweighted/`.
 
+The follow-up [complete DN15 assessment](../../../docs/NETWORK_DN15_FULL_RESULTS.md)
+covers all 131 eligible physical DN15 links in the study bbox on the frozen graph.
+It includes a consequence-only ordering and three detailed before/after case maps.
+Use `scenarios --all-links --single-only`, `sweep`, then `case-maps` as documented
+there; the original five-link/footprint pilot remains a separate result set.
+
 ## Remaining data and validation work
 
-- Obtain the team hazard/exposure tables and generate the shared Models A–D rankings.
+The [slope integration](../../../docs/NETWORK_SLOPE_INTEGRATION.md) is computed:
+514 pairs connect six slope units to all 255 assessed directed edges. Source
+confidence and mixed hazard weights remain available for auditing; adapted links
+use a geometry-only proxy and await physical exposure review. The command needs
+no Person 1 scores and does not change shared handoffs or compute risk rankings.
+
+- Review provisional exposures and integrate the shared model scores into Models A–D rankings.
 - Review the proposed LII/exposure assumptions and compare them with historical evidence.
 - Validate larger graph extents, road passability, facility entrances and realistic footprints.
 
 The Week 1 graph, population-map and initial closure/LII artifacts are available
-for the saved pilot extent. Final shared risk rankings remain pending the team
-hazard/exposure tables; source code does not substitute placeholder scores.
+for the saved pilot extent. Person 1's shared hazard table is present on the fetched
+main branch. Final shared risk rankings remain deferred pending model integration
+and exposure-method review; no placeholder scores are substituted.

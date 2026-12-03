@@ -43,6 +43,32 @@ outputs/maps/*
 outputs/reports/*
 !outputs/reports/.gitkeep
 
+# Curated full DN15 consequence assessment; retain large origin sweeps locally.
+!data/processed/p3_network/dn15_full/scenarios.json
+!data/processed/p3_network/dn15_full/scenario_metrics.csv
+!data/processed/p3_network/dn15_full/edge_metrics.csv
+!data/processed/p3_network/dn15_full/lii_sensitivity.csv
+!data/processed/p3_network/dn15_full/run.json
+!data/processed/p3_network/dn15_full/cases/consequence_rankings.csv
+!data/processed/p3_network/dn15_full/cases/selected_cases.csv
+!data/processed/p3_network/dn15_full/cases/case_maps_manifest.json
+!data/processed/p3_network/dn15_full/cases/case_[0-9]*.json
+!data/processed/p3_network/dn15_full/cases/case_*_population.geojson
+!data/processed/p3_network/dn15_full/cases/case_*_routes.geojson
+!outputs/maps/p3_dn15_full/
+outputs/maps/p3_dn15_full/*
+!outputs/maps/p3_dn15_full/coverage.png
+!outputs/maps/p3_dn15_full/case_[0-9]*.png
+!outputs/reports/p3_dn15_full_assessment.md
+
+# Compact, provisional slope integration; the duplicate polygon catalog stays local.
+!data/processed/p3_network/slope_integration/slope_edge_links.parquet
+!data/processed/p3_network/slope_integration/assessed_slope_links.parquet
+!data/processed/p3_network/slope_integration/edge_coverage.csv
+!data/processed/p3_network/slope_integration/slope_coverage.csv
+!data/processed/p3_network/slope_integration/summary.json
+!data/processed/p3_network/slope_integration/run.json
+
 # Common GIS / raster temp files
 *.tif
 *.tiff

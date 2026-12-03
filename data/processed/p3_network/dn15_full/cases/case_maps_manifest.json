@@ -1,0 +1,32 @@
+{
+  "graph_sha256": "2229e39c986d50f75761cfe6e72efed7b6e2551aea196c31f324ef27c9f61eae",
+  "scenarios_sha256": "b3cf55b88b69c75735b4126b3aedfcff750079282ee39aebb91da52a9c8b5087",
+  "source_outputs_sha256": {
+    "scenario_metrics.csv": "dd1e9ba13bf15717c59f5d61c7b3515a70d897469e08443fc309d0745ca68d56",
+    "edge_metrics.csv": "89290e6ad02b8858fc838e1cf160579b3949d2ddf4b390a0dccf2573ac9ba8e0",
+    "lii_sensitivity.csv": "a49a4159cfda930cbe9520bb3f0f4ee70f18fd13ad40e6b116512a3fcf82ce18",
+    "origin_impacts.csv": "e3eeb07c4b4cc6514cfa0119e1cfd7028280966717d9a6ad6c9bde28da7433fd"
+  },
+  "physical_links": 131,
+  "distinct_impact_profiles": 126,
+  "selection_mode": "all",
+  "selection": "Highest LII, most isolated population, then next distinct LII profiles",
+  "profile_time_rounding_minutes": 1e-06,
+  "artifacts_sha256": {
+    "data/processed/p3_network/dn15_full/cases/case_01_population.geojson": "80592d5a4727a0c0a8c119e26923951fd9b3dd5e6a73dee4518928c43ce136e8",
+    "data/processed/p3_network/dn15_full/cases/case_01_routes.geojson": "7cdcfa6add01799b548c5ebe8361c436da16f862191685110c473325a4f56ed0",
+    "data/processed/p3_network/dn15_full/cases/case_01.json": "258df80ad117fd68efd8930b2df9eff7a0683b43a8d21edfc0e24ba4a1c7ec10",
+    "outputs/maps/p3_dn15_full/case_01.png": "a3ecb14f7f01803d4e545a7cff4876fe577f7a3ab3db2f25cc9bb122314e4761",
+    "data/processed/p3_network/dn15_full/cases/case_02_population.geojson": "50ff1733b4c433a0953b3d26596b89b09d1165070df8a72a1322a479b04cec40",
+    "data/processed/p3_network/dn15_full/cases/case_02_routes.geojson": "73412da81b71519653a57e9f4c2a997689c53b5f81fcfa77a061fc567ab2bb75",
+    "data/processed/p3_network/dn15_full/cases/case_02.json": "25c9f3c11bfccd9560b67165aa61e738acd284b04d2a9fa104c0e6da3c627689",
+    "outputs/maps/p3_dn15_full/case_02.png": "8b32e8fb5b01c8868a164a44dd1cb2c134b7a12c5f7cd3efed37a17e3459cce1",
+    "data/processed/p3_network/dn15_full/cases/case_03_population.geojson": "e107751a596fdf0332ce63128af5df5282cb47590b28760a7338e6661bbab495",
+    "data/processed/p3_network/dn15_full/cases/case_03_routes.geojson": "7cdcfa6add01799b548c5ebe8361c436da16f862191685110c473325a4f56ed0",
+    "data/processed/p3_network/dn15_full/cases/case_03.json": "a86568c87f1aa69dfa77f379c8c0c2811664dfb8b8f1bce01db8b200164c78c8",
+    "outputs/maps/p3_dn15_full/case_03.png": "6a8b8968b502d087eeea62b5d270182d40b65c10c919166186fd5157a4ae46fc"
+  },
+  "rankings_sha256": "c4394761f565a5e691208c07abf3a88d6d37a163da869aac4139b136439a6268",
+  "selected_cases_sha256": "fedae37b13c4c1ddca7cfd72b4bb8ddb36abbc8bdfb4ff4655417fa577031564",
+  "interpretation": "Consequence-only results; no slope hazard or landslide risk is inferred."
+}

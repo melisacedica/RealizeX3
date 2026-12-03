@@ -1,11 +1,11 @@
 # Week 1 Deliverables & Go/No-Go Tracker
 
 ## Person 1 — InSAR & Hydrological Signal Processing (Time-Series & DSP Lead)
-- [ ] Acquire & QA-filter Sentinel-1 EGMS L2B (LOS) and L3 (Vertical / East-West) points (2020–2025) around Bicaz Lake & DN15.
-- [ ] Retrieve ERA5-Land daily precipitation & soil moisture (2020–2025) and align cumulative rainfall windows to Sentinel-1 revisit timestamps.
-- [ ] **Deliverable 1.1**: EGMS point coverage & velocity map (`outputs/maps/p1_egms_point_map.*`).
-- [ ] **Deliverable 1.2**: 3–5 dual-axis time-series plots (displacement vs. rainfall) (`outputs/figures/p1_dual_axis_*.png`).
-- [ ] **Deliverable 1.3**: Go/No-Go Feasibility Verdict for Bicaz (`outputs/reports/p1_bicaz_feasibility_verdict.md`), assessing:
+- [x] Acquire & QA-filter Sentinel-1 EGMS L2B (LOS) and L3 (Vertical / East-West) points (2020–2025) around Bicaz Lake & DN15.
+- [x] Retrieve ERA5-Land daily precipitation & soil moisture (2020–2025) and align cumulative rainfall windows to Sentinel-1 revisit timestamps.
+- [x] **Deliverable 1.1**: EGMS point coverage & velocity map (`outputs/maps/p1_egms_point_map.*`).
+- [x] **Deliverable 1.2**: 3–5 dual-axis time-series plots (displacement vs. rainfall) (`outputs/figures/p1_dual_axis_*.png`).
+- [x] **Deliverable 1.3**: Go/No-Go Feasibility Verdict for Bicaz (`outputs/reports/p1_insar_hazard_report.md`), assessing:
   - Spatial density of coherent EGMS scatterers along vegetated / forested DN15 slopes.
   - Temporal continuity & noise floor (2020–2025).
   - Detectability of seasonal / rainfall-driven non-linear deformation signals.

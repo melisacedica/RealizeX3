@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from itertools import combinations
 from pathlib import Path
 from typing import Any
 
@@ -21,8 +23,12 @@ from bicaz_lifeline.contracts import (
     validate_slope_hazards,
 )
 from bicaz_lifeline.insar_hydro.egms import split_egms_metadata_and_timeseries
+from bicaz_lifeline.insar_hydro.era5 import align_rainfall_to_revisits
 
 _BICAZ_LOCALITIES: tuple[tuple[str, float, float], ...] = (
+    ("Toplița / Valea Bistricioarei", 25.350, 46.950),
+    ("Borsec / Corbu", 25.625, 46.970),
+    ("Tulgheș / Grințieș", 25.810, 47.027),
     ("Poiana Largului", 25.967, 47.108),
     ("Ceahlău / Schitu", 25.975, 47.039),
     ("Hangu / Ruginești", 26.067, 47.034),
@@ -32,6 +38,8 @@ _BICAZ_LOCALITIES: tuple[tuple[str, float, float], ...] = (
     ("Bicaz Dam", 26.098, 46.942),
     ("Bicaz / Tașca", 26.020, 46.905),
     ("Bicaz Valley E.", 26.175, 46.945),
+    ("Alexandru cel Bun / Bistrița", 26.235, 46.924),
+    ("Piatra Neamț", 26.395, 46.910),
 )
 
 
@@ -53,7 +61,7 @@ def assign_provisional_hotspot_units(
     min_cluster_pts: int = 3,
     max_hotspots: int = 8,
 ) -> pd.DataFrame:
-    """Cluster active deformation pixels into provisional ``SU_HS_*`` units + a control unit."""
+    """Cluster active deformation pixels into kinematic ``SU_HS_*`` units + a control unit."""
     if egms_points.empty:
         return egms_points.copy()
 
@@ -120,7 +128,7 @@ def assign_provisional_corridor_units(
     egms_points: pd.DataFrame,
     n_units: int = 5,
 ) -> pd.DataFrame:
-    """Assign provisional DN15 corridor ``slope_id`` bins before Person 2's polygons arrive."""
+    """Assign along-corridor ``slope_id`` bins when hillslope polygons are not supplied."""
     out = egms_points.copy()
     if SLOPE_ID_COL in out.columns and out[SLOPE_ID_COL].notna().all():
         out[SLOPE_ID_COL] = out[SLOPE_ID_COL].astype(str)
@@ -145,60 +153,220 @@ def assign_provisional_corridor_units(
     return out
 
 
+def load_slope_units(
+    slope_units: pd.DataFrame | Path | str,
+    layer: str | None = None,
+) -> Any:
+    """Load hillslope polygon units, normalize ``slope_id`` to str, and resolve static ``H_A``."""
+    try:
+        import geopandas as gpd
+    except ImportError as exc:
+        raise ImportError(
+            "geopandas is required to load a hillslope units GeoPackage."
+        ) from exc
+
+    if isinstance(slope_units, (Path, str)):
+        su_path = Path(slope_units)
+        chosen_layer = layer
+        if chosen_layer is None:
+            layers_df = gpd.list_layers(su_path)
+            names = layers_df["name"].astype(str).tolist()
+            if "slope_units" in names:
+                chosen_layer = "slope_units"
+            elif "candidate_slopes" in names:
+                chosen_layer = "candidate_slopes"
+            else:
+                poly_rows = layers_df[
+                    layers_df["geometry_type"].astype(str).str.contains("Polygon", case=False)
+                ]
+                chosen_layer = str(poly_rows["name"].iloc[0]) if not poly_rows.empty else names[0]
+        su_gdf = gpd.read_file(su_path, layer=chosen_layer)
+    elif hasattr(slope_units, "geometry"):
+        su_gdf = slope_units.copy()
+    else:
+        raise TypeError("slope_units must be a GeoDataFrame or GeoPackage path.")
+
+    if SLOPE_ID_COL not in su_gdf.columns:
+        raise ValueError(f"Hillslope units layer is missing required column '{SLOPE_ID_COL}'.")
+
+    su_gdf = su_gdf.copy()
+    su_gdf[SLOPE_ID_COL] = su_gdf[SLOPE_ID_COL].astype(str).str.strip()
+
+    if "H_A" in su_gdf.columns:
+        su_gdf["H_A"] = pd.to_numeric(su_gdf["H_A"], errors="coerce").clip(0.0, 1.0)
+    elif "morpho_index" in su_gdf.columns:
+        su_gdf["H_A"] = pd.to_numeric(su_gdf["morpho_index"], errors="coerce").clip(0.0, 1.0)
+    elif "susceptibility_index" in su_gdf.columns:
+        su_gdf["H_A"] = pd.to_numeric(su_gdf["susceptibility_index"], errors="coerce").clip(
+            0.0, 1.0
+        )
+    else:
+        su_gdf["H_A"] = np.nan
+
+    return su_gdf
+
+
+def compute_slope_units_bbox_wgs84(
+    slope_units: pd.DataFrame | Path | str,
+    pad_deg: float = 0.01,
+) -> tuple[float, float, float, float]:
+    """Compute the WGS84 bounding box ``(west, south, east, north)`` covering hillslope units."""
+    su_gdf = load_slope_units(slope_units)
+    su_wgs84 = su_gdf.to_crs("EPSG:4326") if su_gdf.crs is not None else su_gdf
+    minx, miny, maxx, maxy = su_wgs84.total_bounds
+    return (
+        float(minx - pad_deg),
+        float(miny - pad_deg),
+        float(maxx + pad_deg),
+        float(maxy + pad_deg),
+    )
+
+
 def _spatial_join_slope_units(
     egms_points: pd.DataFrame,
     slope_units: pd.DataFrame | Path | str,
-) -> tuple[pd.DataFrame, dict[str, float]]:
-    """Join EGMS points onto Person 2's slope polygons and extract optional H_A scores."""
+    boundary_buffer_m: float = 50.0,
+) -> tuple[pd.DataFrame, dict[str, float], pd.DataFrame | None]:
+    """Spatially join EGMS scatterers onto hillslope polygons and extract static ``H_A`` scores."""
     ha_map: dict[str, float] = {}
 
-    if isinstance(slope_units, (Path, str)):
-        try:
-            import geopandas as gpd
-        except ImportError as exc:
-            raise ImportError(
-                "geopandas is required to spatially join EGMS points with a slope_units GeoPackage."
-            ) from exc
-        su_gdf = gpd.read_file(slope_units)
-    elif hasattr(slope_units, "geometry"):
-        su_gdf = slope_units
-    elif isinstance(slope_units, pd.DataFrame) and SLOPE_ID_COL in slope_units.columns:
-        if "H_A" in slope_units.columns:
+    if (
+        isinstance(slope_units, pd.DataFrame)
+        and not hasattr(slope_units, "geometry")
+        and SLOPE_ID_COL in slope_units.columns
+    ):
+        su_tbl = slope_units.copy()
+        su_tbl[SLOPE_ID_COL] = su_tbl[SLOPE_ID_COL].astype(str).str.strip()
+        if "H_A" in su_tbl.columns:
             ha_map = {
                 str(r[SLOPE_ID_COL]): float(r["H_A"])
-                for _, r in slope_units.iterrows()
+                for _, r in su_tbl.iterrows()
                 if pd.notna(r["H_A"])
             }
         if SLOPE_ID_COL in egms_points.columns:
-            return egms_points.copy(), ha_map
+            out_pts = egms_points.copy()
+            out_pts[SLOPE_ID_COL] = out_pts[SLOPE_ID_COL].astype(str).str.strip()
+            return out_pts, ha_map, None
         raise ValueError("Non-spatial slope_units passed, but egms_points lacks slope_id.")
-    else:
-        raise TypeError("slope_units must be a GeoDataFrame, GeoPackage path, or DataFrame.")
 
     try:
         import geopandas as gpd
     except ImportError as exc:
         raise ImportError("geopandas is required for spatial join with slope_units.") from exc
 
-    if "H_A" in su_gdf.columns:
-        ha_map = {
-            str(r[SLOPE_ID_COL]): float(r["H_A"])
-            for _, r in su_gdf.iterrows()
-            if pd.notna(r["H_A"])
-        }
+    su_gdf = load_slope_units(slope_units)
+    su_metric = (
+        su_gdf.to_crs("EPSG:3844")
+        if (su_gdf.crs is None or su_gdf.crs.is_geographic)
+        else su_gdf.copy()
+    )
+    centroids_wgs84 = gpd.GeoSeries(su_metric.geometry.centroid, crs=su_metric.crs).to_crs(
+        "EPSG:4326"
+    )
+
+    unit_rows: list[dict[str, Any]] = []
+    for idx, r in su_metric.iterrows():
+        sid = str(r[SLOPE_ID_COL])
+        ha_val = float(r["H_A"]) if pd.notna(r["H_A"]) else np.nan
+        if np.isfinite(ha_val):
+            ha_map[sid] = ha_val
+        c_pt = centroids_wgs84.loc[idx]
+        c_lon, c_lat = float(c_pt.x), float(c_pt.y)
+        unit_rows.append(
+            {
+                SLOPE_ID_COL: sid,
+                "centroid_lon": c_lon,
+                "centroid_lat": c_lat,
+                "slope_label": _nearest_locality(c_lon, c_lat),
+                "H_A": ha_val,
+            }
+        )
+    all_units_meta = pd.DataFrame(unit_rows).drop_duplicates(subset=[SLOPE_ID_COL])
+
+    pts_clean = egms_points.drop(columns=[SLOPE_ID_COL], errors="ignore").copy()
+    if "pid" not in pts_clean.columns:
+        pts_clean["pid"] = [f"EGMS_{i:06d}" for i in range(len(pts_clean))]
+    pts_clean["pid"] = pts_clean["pid"].astype(str)
 
     pts_gdf = gpd.GeoDataFrame(
-        egms_points.copy(),
-        geometry=gpd.points_from_xy(egms_points["lon"], egms_points["lat"]),
+        pts_clean,
+        geometry=gpd.points_from_xy(pts_clean["lon"], pts_clean["lat"]),
         crs="EPSG:4326",
-    )
-    if su_gdf.crs is not None and pts_gdf.crs != su_gdf.crs:
-        pts_gdf = pts_gdf.to_crs(su_gdf.crs)
+    ).to_crs(su_metric.crs)
 
-    keep_cols = [SLOPE_ID_COL, "geometry"]
-    joined = gpd.sjoin(pts_gdf, su_gdf[keep_cols], how="inner", predicate="within")
-    joined = pd.DataFrame(joined.drop(columns=["geometry", "index_right"], errors="ignore"))
-    return joined, ha_map
+    keep_su = su_metric[[SLOPE_ID_COL, "geometry"]]
+
+    # Stage 1: exact interior matches (each scatterer assigned at most once)
+    in_join = gpd.sjoin(pts_gdf, keep_su, how="inner", predicate="within")
+    in_join = in_join.drop_duplicates(subset=["pid"], keep="first")
+
+    # Stage 2: boundary snap within half an EGMS L3 cell (50 m) for unassigned scatterers
+    matched_pids = set(in_join["pid"].astype(str))
+    unmatched = pts_gdf.loc[~pts_gdf["pid"].astype(str).isin(matched_pids)]
+    if not unmatched.empty and boundary_buffer_m > 0.0:
+        near_join = gpd.sjoin_nearest(
+            unmatched,
+            keep_su,
+            how="inner",
+            max_distance=float(boundary_buffer_m),
+        )
+        near_join = near_join.drop_duplicates(subset=["pid"], keep="first")
+        joined_gdf = pd.concat([in_join, near_join], ignore_index=True)
+    else:
+        joined_gdf = in_join
+
+    joined = pd.DataFrame(
+        joined_gdf.drop(columns=["geometry", "index_right", "distance"], errors="ignore")
+    )
+    if SLOPE_ID_COL in joined.columns:
+        joined[SLOPE_ID_COL] = joined[SLOPE_ID_COL].astype(str).str.strip()
+    return joined, ha_map, all_units_meta
+
+
+def _select_kinematic_core(
+    grp: pd.DataFrame,
+    min_active_vel: float = 5.0,
+    cluster_dist_m: float = 1500.0,
+    min_cluster_pts: int = 3,
+    small_unit_threshold: int = 15,
+) -> pd.DataFrame:
+    """Select the representative kinematic core inside a large hillslope unit to avoid dilution."""
+    if len(grp) <= small_unit_threshold:
+        return grp
+
+    if "vel_2d" in grp.columns and grp["vel_2d"].notna().any():
+        vel_mag = pd.to_numeric(grp["vel_2d"], errors="coerce").abs().fillna(0.0)
+    elif "mean_velocity" in grp.columns and grp["mean_velocity"].notna().any():
+        vel_mag = pd.to_numeric(grp["mean_velocity"], errors="coerce").abs().fillna(0.0)
+    else:
+        return grp
+
+    active = grp.loc[vel_mag >= min_active_vel].copy()
+    if len(active) >= min_cluster_pts and {"easting", "northing"}.issubset(active.columns):
+        coords = active[["easting", "northing"]].to_numpy(dtype=float)
+        if np.all(np.isfinite(coords)):
+            labels = fclusterdata(
+                coords, t=cluster_dist_m, criterion="distance", method="complete"
+            )
+            active["_cl"] = labels
+            active["_vm"] = vel_mag.loc[active.index]
+            cl_stats = (
+                active.groupby("_cl")
+                .agg(n=("pid", "count"), mean_v=("_vm", "mean"))
+                .query("n >= @min_cluster_pts")
+            )
+            if not cl_stats.empty:
+                cl_stats["score"] = cl_stats["n"] * cl_stats["mean_v"]
+                best_cl = cl_stats.sort_values(["score", "mean_v"], ascending=False).index[0]
+                return active.loc[active["_cl"] == best_cl].drop(columns=["_cl", "_vm"])
+
+        # Fragmented active scatterers: take top moving subset
+        top_k = min(12, len(grp))
+        return grp.loc[vel_mag.nlargest(top_k).index]
+
+    # No >= 5 mm/yr cluster: take upper 10% tail (bounded in [5, 15])
+    top_k = min(15, max(5, int(np.ceil(0.10 * len(grp)))))
+    return grp.loc[vel_mag.nlargest(top_k).index]
 
 
 def aggregate_by_slope_unit(
@@ -208,14 +376,20 @@ def aggregate_by_slope_unit(
     """Aggregate QA-filtered EGMS scatterer time series by ``slope_id``.
 
     Returns ``(slope_meta_df, slope_ts_df)`` where ``slope_ts_df`` has ``DatetimeIndex`` rows
-    and one column per ``slope_id``, zero-referenced to each slope's first valid epoch.
+    and one column per InSAR-observed ``slope_id``, zero-referenced to each slope's first valid
+    epoch. When hillslope polygons are provided, canopy-occluded units with zero scatterers are
+    retained in ``slope_meta_df`` with ``n_egms_points = 0`` for static-prior fallback.
     """
     if egms_points.empty:
         raise ValueError("Cannot aggregate an empty EGMS points DataFrame.")
 
     ha_map: dict[str, float] = {}
+    all_units_meta: pd.DataFrame | None = None
+    use_kinematic_core = False
+
     if slope_units is not None:
-        pts_with_id, ha_map = _spatial_join_slope_units(egms_points, slope_units)
+        pts_with_id, ha_map, all_units_meta = _spatial_join_slope_units(egms_points, slope_units)
+        use_kinematic_core = all_units_meta is not None
     elif SLOPE_ID_COL in egms_points.columns and egms_points[SLOPE_ID_COL].notna().all():
         pts_with_id = egms_points.copy()
         pts_with_id[SLOPE_ID_COL] = pts_with_id[SLOPE_ID_COL].astype(str)
@@ -224,79 +398,139 @@ def aggregate_by_slope_unit(
     else:
         pts_with_id = assign_provisional_corridor_units(egms_points)
 
-    if pts_with_id.empty:
+    if pts_with_id.empty and all_units_meta is None:
         raise ValueError("No EGMS points matched any slope unit.")
-
-    meta_df, ts_df = split_egms_metadata_and_timeseries(pts_with_id)
-    meta_df[SLOPE_ID_COL] = meta_df[SLOPE_ID_COL].astype(str)
-
-    if "rmse" in meta_df.columns and meta_df["rmse"].notna().any():
-        rmse_vals = pd.to_numeric(meta_df["rmse"], errors="coerce").fillna(3.0).to_numpy()
-        weights_all = 1.0 / np.maximum(rmse_vals, 0.5) ** 2
-    else:
-        weights_all = np.ones(len(meta_df), dtype=float)
-    meta_df["_agg_weight"] = weights_all
 
     slope_series: dict[str, pd.Series] = {}
     meta_rows: list[dict[str, Any]] = []
+    matched_sids: set[str] = set()
 
-    for sid, grp in meta_df.groupby(SLOPE_ID_COL, sort=True):
-        pids = grp["pid"].astype(str).tolist()
-        sub_ts = ts_df[pids].to_numpy(dtype=float)
-        w = grp["_agg_weight"].to_numpy(dtype=float)
+    if not pts_with_id.empty:
+        meta_df, ts_df = split_egms_metadata_and_timeseries(pts_with_id)
+        meta_df[SLOPE_ID_COL] = meta_df[SLOPE_ID_COL].astype(str)
 
-        valid_mask = np.isfinite(sub_ts)
-        w_mat = np.where(valid_mask, w[None, :], 0.0)
-        w_sum = w_mat.sum(axis=1)
-        weighted_sum = np.nansum(sub_ts * w_mat, axis=1)
-        agg = np.where(w_sum > 0, weighted_sum / np.maximum(w_sum, 1e-12), np.nan)
+        if "rmse" in meta_df.columns and meta_df["rmse"].notna().any():
+            rmse_vals = pd.to_numeric(meta_df["rmse"], errors="coerce").fillna(3.0).to_numpy()
+            weights_all = 1.0 / np.maximum(rmse_vals, 0.5) ** 2
+        else:
+            weights_all = np.ones(len(meta_df), dtype=float)
+        meta_df["_agg_weight"] = weights_all
 
-        first_idx = np.flatnonzero(np.isfinite(agg))
-        if len(first_idx):
-            agg = agg - agg[first_idx[0]]
-
-        slope_series[str(sid)] = pd.Series(agg, index=ts_df.index, name=str(sid))
-
-        coh_mean = (
-            float(pd.to_numeric(grp["temporal_coherence"], errors="coerce").mean())
-            if "temporal_coherence" in grp.columns
-            else np.nan
+        unit_label_map = (
+            dict(zip(all_units_meta[SLOPE_ID_COL], all_units_meta["slope_label"], strict=True))
+            if all_units_meta is not None
+            else {}
         )
-        rmse_mean = (
-            float(pd.to_numeric(grp["rmse"], errors="coerce").mean())
-            if "rmse" in grp.columns
-            else np.nan
-        )
-        label = (
-            str(grp["slope_label"].iloc[0])
-            if "slope_label" in grp.columns and grp["slope_label"].notna().any()
-            else str(sid)
-        )
-        meta_rows.append(
-            {
-                SLOPE_ID_COL: str(sid),
-                "slope_label": label,
-                "n_egms_points": int(len(grp)),
-                "centroid_lon": float(pd.to_numeric(grp["lon"], errors="coerce").mean()),
-                "centroid_lat": float(pd.to_numeric(grp["lat"], errors="coerce").mean()),
-                "mean_coherence": round(coh_mean, 3) if np.isfinite(coh_mean) else np.nan,
-                "mean_rmse_mm": round(rmse_mean, 3) if np.isfinite(rmse_mean) else np.nan,
-                "vel_u_mm_yr": (
-                    round(float(pd.to_numeric(grp["vel_u"], errors="coerce").mean()), 2)
-                    if "vel_u" in grp.columns
-                    else np.nan
-                ),
-                "vel_e_mm_yr": (
-                    round(float(pd.to_numeric(grp["vel_e"], errors="coerce").mean()), 2)
-                    if "vel_e" in grp.columns
-                    else np.nan
-                ),
-                "H_A": ha_map.get(str(sid), np.nan),
-            }
-        )
+
+        for sid, grp in meta_df.groupby(SLOPE_ID_COL, sort=True):
+            sid_str = str(sid)
+            matched_sids.add(sid_str)
+            core_grp = _select_kinematic_core(grp) if use_kinematic_core else grp
+
+            pids = core_grp["pid"].astype(str).tolist()
+            sub_ts = ts_df[pids].to_numpy(dtype=float)
+            w = core_grp["_agg_weight"].to_numpy(dtype=float)
+
+            valid_mask = np.isfinite(sub_ts)
+            w_mat = np.where(valid_mask, w[None, :], 0.0)
+            w_sum = w_mat.sum(axis=1)
+            weighted_sum = np.nansum(sub_ts * w_mat, axis=1)
+            agg = np.where(w_sum > 0, weighted_sum / np.maximum(w_sum, 1e-12), np.nan)
+
+            first_idx = np.flatnonzero(np.isfinite(agg))
+            if len(first_idx):
+                agg = agg - agg[first_idx[0]]
+
+            slope_series[sid_str] = pd.Series(agg, index=ts_df.index, name=sid_str)
+
+            coh_mean = (
+                float(pd.to_numeric(core_grp["temporal_coherence"], errors="coerce").mean())
+                if "temporal_coherence" in core_grp.columns
+                else np.nan
+            )
+            rmse_mean = (
+                float(pd.to_numeric(core_grp["rmse"], errors="coerce").mean())
+                if "rmse" in core_grp.columns
+                else np.nan
+            )
+            core_lon = float(pd.to_numeric(core_grp["lon"], errors="coerce").mean())
+            core_lat = float(pd.to_numeric(core_grp["lat"], errors="coerce").mean())
+            if "slope_label" in grp.columns and grp["slope_label"].notna().any():
+                label = str(grp["slope_label"].iloc[0])
+            elif use_kinematic_core:
+                label = _nearest_locality(core_lon, core_lat)
+            else:
+                label = unit_label_map.get(sid_str, sid_str)
+
+            unit_vel_mean = (
+                round(float(pd.to_numeric(grp["mean_velocity"], errors="coerce").mean()), 2)
+                if "mean_velocity" in grp.columns
+                else np.nan
+            )
+            vel_mag_col = "vel_2d" if "vel_2d" in grp.columns else "mean_velocity"
+            max_vel_mag = (
+                round(float(pd.to_numeric(grp[vel_mag_col], errors="coerce").abs().max()), 2)
+                if vel_mag_col in grp.columns
+                else np.nan
+            )
+
+            meta_rows.append(
+                {
+                    SLOPE_ID_COL: sid_str,
+                    "slope_label": label,
+                    "n_egms_points": int(len(grp)),
+                    "n_core_points": int(len(core_grp)),
+                    "insar_coverage": "egms_observed",
+                    "centroid_lon": core_lon,
+                    "centroid_lat": core_lat,
+                    "mean_coherence": round(coh_mean, 3) if np.isfinite(coh_mean) else np.nan,
+                    "mean_rmse_mm": round(rmse_mean, 3) if np.isfinite(rmse_mean) else np.nan,
+                    "vel_u_mm_yr": (
+                        round(float(pd.to_numeric(core_grp["vel_u"], errors="coerce").mean()), 2)
+                        if "vel_u" in core_grp.columns
+                        else np.nan
+                    ),
+                    "vel_e_mm_yr": (
+                        round(float(pd.to_numeric(core_grp["vel_e"], errors="coerce").mean()), 2)
+                        if "vel_e" in core_grp.columns
+                        else np.nan
+                    ),
+                    "unit_mean_vel_mm_yr": unit_vel_mean,
+                    "max_vel_mm_yr": max_vel_mag,
+                    "H_A": ha_map.get(sid_str, np.nan),
+                }
+            )
+        ts_index = ts_df.index
+    else:
+        _, ts_empty = split_egms_metadata_and_timeseries(egms_points.head(1))
+        ts_index = ts_empty.index
+
+    if all_units_meta is not None:
+        for _, urow in all_units_meta.iterrows():
+            sid_str = str(urow[SLOPE_ID_COL])
+            if sid_str in matched_sids:
+                continue
+            meta_rows.append(
+                {
+                    SLOPE_ID_COL: sid_str,
+                    "slope_label": str(urow["slope_label"]),
+                    "n_egms_points": 0,
+                    "n_core_points": 0,
+                    "insar_coverage": "prior_fallback",
+                    "centroid_lon": float(urow["centroid_lon"]),
+                    "centroid_lat": float(urow["centroid_lat"]),
+                    "mean_coherence": np.nan,
+                    "mean_rmse_mm": np.nan,
+                    "vel_u_mm_yr": np.nan,
+                    "vel_e_mm_yr": np.nan,
+                    "unit_mean_vel_mm_yr": np.nan,
+                    "max_vel_mm_yr": np.nan,
+                    "H_A": ha_map.get(sid_str, np.nan),
+                }
+            )
 
     slope_meta = pd.DataFrame(meta_rows).sort_values(SLOPE_ID_COL).reset_index(drop=True)
-    slope_ts = pd.DataFrame(slope_series, index=ts_df.index)
+    slope_ts = pd.DataFrame(slope_series, index=ts_index)
     return slope_meta, slope_ts
 
 
@@ -783,33 +1017,73 @@ def lagged_hydro_correlation(
 
 def compute_model_d_hydro_wtc(
     slope_ts: pd.DataFrame,
-    aligned_hydro: pd.DataFrame,
+    aligned_hydro: pd.DataFrame | dict[str, pd.DataFrame],
     max_lag_days: int = 90,
     n_surrogates: int = 40,
     dt_days: int = 6,
+    hydro_col: str | None = None,
 ) -> tuple[pd.DataFrame, dict[str, dict[str, Any]]]:
     """Model D: Lagged rainfall correlation & Wavelet Transform Coherence (WTC) -> ``H_D``."""
+    if slope_ts.empty or len(slope_ts.columns) == 0:
+        empty_df = pd.DataFrame(
+            columns=[
+                SLOPE_ID_COL,
+                "max_wtc_coherence",
+                "wtc_sig_area_frac",
+                "dominant_period_days",
+                "dominant_lag_days",
+                "best_lag_corr",
+                "best_lag_days",
+                "H_D",
+            ]
+        )
+        return empty_df, {}
+
     reg_dates = pd.date_range(
         slope_ts.index.min(), slope_ts.index.max(), freq=f"{dt_days}D", name="date"
     )
-    hydro_col = "rain_cum_30d" if "rain_cum_30d" in aligned_hydro.columns else "precip_mm"
-    hydro_reg = (
-        aligned_hydro[hydro_col]
-        .reindex(reg_dates.union(aligned_hydro.index))
-        .interpolate(method="time", limit_direction="both")
-        .reindex(reg_dates)
-        .to_numpy(dtype=float)
+    is_per_slope = isinstance(aligned_hydro, dict)
+    default_hydro = (
+        next(iter(aligned_hydro.values()))
+        if (is_per_slope and aligned_hydro)
+        else aligned_hydro
     )
 
+    def _reg_hydro_array(df_h: pd.DataFrame) -> np.ndarray:
+        col = (
+            hydro_col
+            if (hydro_col is not None and hydro_col in df_h.columns)
+            else ("rain_cum_30d" if "rain_cum_30d" in df_h.columns else "precip_mm")
+        )
+        return (
+            df_h[col]
+            .reindex(reg_dates.union(df_h.index))
+            .interpolate(method="time", limit_direction="both")
+            .reindex(reg_dates)
+            .to_numpy(dtype=float)
+        )
+
+    hydro_cache: dict[int, np.ndarray] = {}
     rows: list[dict[str, Any]] = []
     details: dict[str, dict[str, Any]] = {}
 
     for sid in slope_ts.columns:
+        sid_str = str(sid)
+        h_df = (
+            aligned_hydro.get(sid_str, default_hydro)
+            if is_per_slope
+            else aligned_hydro
+        )
+        cache_key = id(h_df)
+        if cache_key not in hydro_cache:
+            hydro_cache[cache_key] = _reg_hydro_array(h_df)
+        hydro_reg = hydro_cache[cache_key]
+
         s_raw = slope_ts[sid].dropna()
         if len(s_raw) < 18:
             rows.append(
                 {
-                    SLOPE_ID_COL: str(sid),
+                    SLOPE_ID_COL: sid_str,
                     "max_wtc_coherence": 0.0,
                     "wtc_sig_area_frac": 0.0,
                     "dominant_period_days": np.nan,
@@ -867,7 +1141,7 @@ def compute_model_d_hydro_wtc(
         raw_hydro = 0.40 * coh_score + 0.35 * sig_score + 0.25 * corr_score
         h_d = float(np.clip(raw_hydro * (0.35 + 0.65 * activity_gate), 0.0, 1.0))
 
-        details[str(sid)] = {
+        details[sid_str] = {
             **best_wtc,
             "dates": reg_dates,
             "lag_info": best_lag,
@@ -875,7 +1149,7 @@ def compute_model_d_hydro_wtc(
         }
         rows.append(
             {
-                SLOPE_ID_COL: str(sid),
+                SLOPE_ID_COL: sid_str,
                 "max_wtc_coherence": best_wtc["max_wtc_coherence"],
                 "wtc_sig_area_frac": best_wtc["wtc_sig_area_frac"],
                 "dominant_period_days": best_wtc["dominant_period_days"],
@@ -897,25 +1171,200 @@ def build_slope_hazards_table(
     allow_null_ha: bool = True,
 ) -> pd.DataFrame:
     """Assemble and contract-validate the shared ``slope_hazards`` table."""
+    meta = slope_meta.copy()
+    meta[SLOPE_ID_COL] = meta[SLOPE_ID_COL].astype(str).str.strip()
+
+    def _prep_mod(df_m: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
+        if df_m.empty or SLOPE_ID_COL not in df_m.columns:
+            return pd.DataFrame(columns=[SLOPE_ID_COL, *cols])
+        out = df_m.copy()
+        out[SLOPE_ID_COL] = out[SLOPE_ID_COL].astype(str).str.strip()
+        return out
+
+    mb = _prep_mod(model_b, ["mean_vel_mm_yr", "H_B"])
+    mc = _prep_mod(model_c, ["n_changepoints", "changepoint_date", "delta_vel_mm_yr", "H_C"])
+    md = _prep_mod(model_d, ["max_wtc_coherence", "dominant_lag_days", "H_D"])
+
     merged = (
-        slope_meta.merge(model_b, on=SLOPE_ID_COL, how="inner")
-        .merge(model_c, on=SLOPE_ID_COL, how="inner")
-        .merge(model_d, on=SLOPE_ID_COL, how="inner")
+        meta.merge(mb, on=SLOPE_ID_COL, how="left")
+        .merge(mc, on=SLOPE_ID_COL, how="left")
+        .merge(md, on=SLOPE_ID_COL, how="left")
     )
     if "H_A" not in merged.columns:
         merged["H_A"] = np.nan
+    merged["n_egms_points"] = (
+        pd.to_numeric(merged["n_egms_points"], errors="coerce").fillna(0).astype(int)
+    )
+    if "insar_coverage" not in merged.columns:
+        merged["insar_coverage"] = np.where(
+            merged["n_egms_points"] > 0, "egms_observed", "prior_fallback"
+        )
+
+    # Canopy-occluded units (n_egms_points == 0) retain static terrain prior H_A for Models B-D
+    prior = pd.to_numeric(merged["H_A"], errors="coerce").fillna(0.0).clip(0.0, 1.0)
+    for col in ("H_B", "H_C", "H_D"):
+        merged[col] = pd.to_numeric(merged[col], errors="coerce").fillna(prior).round(4)
+
+    if "n_changepoints" in merged.columns:
+        merged["n_changepoints"] = (
+            pd.to_numeric(merged["n_changepoints"], errors="coerce").fillna(0).astype(int)
+        )
 
     front_cols = [
         SLOPE_ID_COL,
         "slope_label",
         "n_egms_points",
+        "insar_coverage",
         *MODEL_HAZARD_COLS,
         "mean_vel_mm_yr",
         "max_wtc_coherence",
         "dominant_lag_days",
     ]
     other_cols = [c for c in merged.columns if c not in set(front_cols)]
-    ordered = merged[[c for c in front_cols if c in merged.columns] + other_cols]
+    ordered = merged[[c for c in front_cols if c in merged.columns] + other_cols].copy()
+
+    ordered["_has_egms"] = (ordered["n_egms_points"] > 0).astype(int)
+    ordered = (
+        ordered.sort_values(
+            by=["_has_egms", "H_D", "H_C", "H_A", SLOPE_ID_COL],
+            ascending=[False, False, False, False, True],
+        )
+        .drop(columns=["_has_egms"])
+        .reset_index(drop=True)
+    )
 
     validate_slope_hazards(ordered, allow_null_ha=allow_null_ha)
-    return ordered.sort_values("H_D", ascending=False).reset_index(drop=True)
+    return ordered
+
+
+def _pairwise_rank_stats(
+    df: pd.DataFrame,
+    left_col: str,
+    right_col: str,
+    top_k: int = 5,
+) -> dict[str, Any]:
+    sub = df[[SLOPE_ID_COL, left_col, right_col]].dropna()
+    n = len(sub)
+    if n < 2:
+        return {
+            "n_slopes": n,
+            "spearman_rho": np.nan,
+            "kendall_tau": np.nan,
+            "top_k": n,
+            "top_k_overlap": np.nan,
+        }
+
+    lhs = sub[left_col].to_numpy(dtype=float)
+    rhs = sub[right_col].to_numpy(dtype=float)
+    if np.std(lhs) < 1e-12 or np.std(rhs) < 1e-12:
+        rho = np.nan
+        tau = np.nan
+    else:
+        rho = round(float(stats.spearmanr(lhs, rhs).statistic), 4)
+        tau = round(float(stats.kendalltau(lhs, rhs).statistic), 4)
+
+    k = min(top_k, n)
+    top_l = set(
+        sub.sort_values([left_col, SLOPE_ID_COL], ascending=[False, True]).head(k)[SLOPE_ID_COL]
+    )
+    top_r = set(
+        sub.sort_values([right_col, SLOPE_ID_COL], ascending=[False, True]).head(k)[SLOPE_ID_COL]
+    )
+    overlap = round(len(top_l & top_r) / float(k), 4)
+    return {
+        "n_slopes": n,
+        "spearman_rho": rho,
+        "kendall_tau": tau,
+        "top_k": k,
+        "top_k_overlap": overlap,
+    }
+
+
+def evaluate_model_sensitivity(
+    slope_ts: pd.DataFrame,
+    era5_daily: pd.DataFrame,
+    hazards_df: pd.DataFrame,
+    windows_days: Sequence[int] = (7, 14, 30, 60, 90),
+    n_surrogates: int = 20,
+    max_lag_days: int = 90,
+    hydro_by_slope: dict[str, pd.DataFrame] | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Compare Models A-D rank agreement and evaluate Model D rainfall-window sensitivity."""
+    obs_df = hazards_df.loc[hazards_df["n_egms_points"] > 0].copy()
+    comp_rows: list[dict[str, Any]] = []
+    scopes = [("egms_observed", obs_df), ("all_slopes", hazards_df)]
+    for scope_name, frame in scopes:
+        for left, right in combinations(MODEL_HAZARD_COLS, 2):
+            if left not in frame.columns or right not in frame.columns:
+                continue
+            row_stats = _pairwise_rank_stats(frame, left, right, top_k=5)
+            comp_rows.append(
+                {
+                    "scope": scope_name,
+                    "model_left": left,
+                    "model_right": right,
+                    **row_stats,
+                }
+            )
+    model_comparison = pd.DataFrame(comp_rows)
+
+    if slope_ts.empty or len(slope_ts.columns) == 0:
+        empty_sens = pd.DataFrame(
+            columns=[
+                "window_days",
+                SLOPE_ID_COL,
+                "H_D",
+                "max_wtc_coherence",
+                "dominant_lag_days",
+                "spearman_vs_30d",
+                "mean_window_h_d",
+            ]
+        )
+        return model_comparison, empty_sens
+
+    if hydro_by_slope is not None and hydro_by_slope:
+        hydro_input: pd.DataFrame | dict[str, pd.DataFrame] = hydro_by_slope
+    else:
+        hydro_input = align_rainfall_to_revisits(
+            era5_daily, pd.DatetimeIndex(slope_ts.index), windows_days=windows_days
+        )
+
+    per_window_tables: dict[int, pd.DataFrame] = {}
+    for w in windows_days:
+        w_int = int(w)
+        mod_d_w, _ = compute_model_d_hydro_wtc(
+            slope_ts,
+            hydro_input,
+            max_lag_days=max_lag_days,
+            n_surrogates=n_surrogates,
+            hydro_col=f"rain_cum_{w_int}d",
+        )
+        per_window_tables[w_int] = mod_d_w.set_index(SLOPE_ID_COL)
+
+    base_w = 30 if 30 in per_window_tables else int(windows_days[0])
+    base_hd = per_window_tables[base_w]["H_D"]
+
+    sens_rows: list[dict[str, Any]] = []
+    for w_int, df_w in per_window_tables.items():
+        cur_hd = df_w["H_D"].reindex(base_hd.index)
+        if len(cur_hd) >= 2 and cur_hd.std() > 1e-12 and base_hd.std() > 1e-12:
+            rho_vs_base = round(float(stats.spearmanr(base_hd, cur_hd).statistic), 4)
+        else:
+            rho_vs_base = 1.0 if w_int == base_w else np.nan
+        mean_hd = round(float(cur_hd.mean()), 4)
+        for sid, row in df_w.iterrows():
+            sens_rows.append(
+                {
+                    "window_days": w_int,
+                    SLOPE_ID_COL: str(sid),
+                    "H_D": float(row["H_D"]),
+                    "max_wtc_coherence": float(row["max_wtc_coherence"]),
+                    "wtc_sig_area_frac": float(row["wtc_sig_area_frac"]),
+                    "dominant_lag_days": float(row["dominant_lag_days"]),
+                    "spearman_vs_30d": rho_vs_base,
+                    "mean_window_h_d": mean_hd,
+                }
+            )
+
+    window_sensitivity = pd.DataFrame(sens_rows)
+    return model_comparison, window_sensitivity

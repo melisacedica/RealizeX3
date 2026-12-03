@@ -14,12 +14,16 @@ ERA5Source = Literal["open_meteo", "cds"]
 
 OPEN_METEO_ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 
-# Representative locations spanning Bicaz Lake & DN15 (NW -> Central -> SE)
-BICAZ_CORRIDOR_POINTS: tuple[tuple[str, float, float], ...] = (
+# Representative locations spanning the full DN15 corridor (Toplița -> Bicaz -> Piatra Neamț)
+DN15_CORRIDOR_POINTS: tuple[tuple[str, float, float], ...] = (
+    ("Toplita_West", 46.952, 25.365),
+    ("Borsec_Tulghes", 46.965, 25.630),
     ("Poiana_Largului", 47.108, 25.967),
     ("Hangu_Buhalnita", 47.025, 26.035),
     ("Bicaz_Dam", 46.942, 26.098),
+    ("Piatra_Neamt_East", 46.928, 26.330),
 )
+BICAZ_CORRIDOR_POINTS: tuple[tuple[str, float, float], ...] = DN15_CORRIDOR_POINTS
 
 
 def _points_for_bbox(
@@ -27,7 +31,7 @@ def _points_for_bbox(
 ) -> list[tuple[str, float, float]]:
     west, south, east, north = bbox_wgs84
     inside = [
-        pt for pt in BICAZ_CORRIDOR_POINTS if south <= pt[1] <= north and west <= pt[2] <= east
+        pt for pt in DN15_CORRIDOR_POINTS if south <= pt[1] <= north and west <= pt[2] <= east
     ]
     if inside:
         return inside
@@ -336,3 +340,63 @@ def summarize_era5_hydrology(era5_daily: pd.DataFrame) -> dict[str, Any]:
         "max_soil_moisture_l1_date": max_sm_idx.strftime("%Y-%m-%d") if max_sm_idx else None,
         "top_wet_30d_episodes": episodes,
     }
+
+
+def load_era5_station_series(
+    stations_csv: Path | str,
+) -> dict[str, tuple[float, float, pd.DataFrame]]:
+    """Load per-station daily ERA5-Land time series keyed by station name."""
+    src = Path(stations_csv)
+    if not src.exists():
+        return {}
+    df = pd.read_csv(src)
+    if df.empty or "station" not in df.columns or "date" not in df.columns:
+        return {}
+    df["date"] = pd.to_datetime(df["date"])
+
+    station_map: dict[str, tuple[float, float, pd.DataFrame]] = {}
+    val_cols = [
+        c
+        for c in ("precip_mm", "soil_moisture_l1", "soil_moisture_l2", "soil_moisture_l3")
+        if c in df.columns
+    ]
+    for name, grp in df.groupby("station", sort=True):
+        sub = grp.sort_values("date").set_index("date")[val_cols].copy()
+        sub.index.name = "date"
+        for col in val_cols:
+            sub[col] = pd.to_numeric(sub[col], errors="coerce")
+        lat = float(pd.to_numeric(grp["grid_lat"], errors="coerce").dropna().iloc[0])
+        lon = float(pd.to_numeric(grp["grid_lon"], errors="coerce").dropna().iloc[0])
+        station_map[str(name)] = (lat, lon, sub)
+    return station_map
+
+
+def select_nearest_station_hydro(
+    slope_meta: pd.DataFrame,
+    station_map: dict[str, tuple[float, float, pd.DataFrame]],
+    s1_timestamps: pd.DatetimeIndex,
+    windows_days: Sequence[int] = (7, 14, 30, 60, 90),
+) -> dict[str, pd.DataFrame]:
+    """Align each ERA5-Land station to S1 revisits and match each slope_id to its nearest one."""
+    if not station_map or slope_meta.empty:
+        return {}
+
+    aligned_by_station = {
+        name: align_rainfall_to_revisits(daily_df, s1_timestamps, windows_days=windows_days)
+        for name, (_, _, daily_df) in station_map.items()
+    }
+    cos_lat = float(np.cos(np.radians(47.0)))
+
+    out: dict[str, pd.DataFrame] = {}
+    for _, row in slope_meta.iterrows():
+        sid = str(row["slope_id"])
+        lon = float(row["centroid_lon"])
+        lat = float(row["centroid_lat"])
+        best_station = min(
+            station_map.keys(),
+            key=lambda st: float(
+                np.hypot((lon - station_map[st][1]) * cos_lat, lat - station_map[st][0])
+            ),
+        )
+        out[sid] = aligned_by_station[best_station]
+    return out

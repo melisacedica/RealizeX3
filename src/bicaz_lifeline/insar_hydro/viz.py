@@ -1,4 +1,4 @@
-"""Visualizations for Person 1 (EGMS point map, dual-axis plots, WTC scalograms & hydrology)."""
+"""Visualizations for EGMS velocity maps, dual-axis series, WTC scalograms & model comparisons."""
 
 from __future__ import annotations
 
@@ -33,11 +33,14 @@ _DN15_CORRIDOR = np.array(
 )
 
 _BICAZ_LANDMARKS = [
+    ("Toplița", 25.350, 46.925),
+    ("Borsec", 25.570, 46.968),
     ("Poiana Largului", 25.967, 47.108),
     ("Hangu", 26.018, 47.044),
     ("Buhalnița", 26.047, 47.003),
     ("Izvorul Alb", 26.074, 46.968),
     ("Bicaz Dam", 26.098, 46.942),
+    ("Piatra Neamț", 26.370, 46.928),
 ]
 
 
@@ -188,6 +191,7 @@ def plot_egms_point_map(
     cmap: str | None = None,
     cbar_label: str | None = None,
     hotspots_df: pd.DataFrame | None = None,
+    slope_units_gdf: Any | None = None,
 ) -> Path:
     """Render EGMS spatial coverage and velocity map around Bicaz Lake & DN15."""
     out = Path(output_path)
@@ -210,22 +214,47 @@ def plot_egms_point_map(
     vmin = 0.0 if sequential else -vlim
     vmax = vlim
 
-    fig, ax = plt.subplots(figsize=(9.8, 8.2), dpi=160)
+    is_wide_corridor = (
+        len(df) > 0 and (float(df["lon"].max()) - float(df["lon"].min())) > 0.55
+    ) or (slope_units_gdf is not None)
+    fig, ax = plt.subplots(figsize=(12.2, 6.8) if is_wide_corridor else (9.8, 8.2), dpi=160)
     ax.set_facecolor("#f4f6f8")
 
-    # DN15 reference trace
-    ax.plot(
-        _DN15_CORRIDOR[:, 0],
-        _DN15_CORRIDOR[:, 1],
-        color="#334155",
-        linewidth=2.2,
-        linestyle="--",
-        alpha=0.75,
-        label="DN15 Corridor (approx.)",
-        zorder=2,
-    )
+    if slope_units_gdf is not None and len(slope_units_gdf) > 0:
+        su_plot = (
+            slope_units_gdf.to_crs("EPSG:4326")
+            if getattr(slope_units_gdf, "crs", None) is not None
+            else slope_units_gdf
+        )
+        su_plot.boundary.plot(
+            ax=ax,
+            color="#334155",
+            linewidth=0.75,
+            alpha=0.65,
+            zorder=3,
+        )
+        ax.plot(
+            [],
+            [],
+            color="#334155",
+            linewidth=1.1,
+            alpha=0.8,
+            label="Hillslope Units (slope_id)",
+        )
+    else:
+        # Approximate DN15 reference trace when polygon layer is not supplied
+        ax.plot(
+            _DN15_CORRIDOR[:, 0],
+            _DN15_CORRIDOR[:, 1],
+            color="#334155",
+            linewidth=2.2,
+            linestyle="--",
+            alpha=0.75,
+            label="DN15 Corridor (approx.)",
+            zorder=2,
+        )
 
-    marker_sz = 12 if len(df) > 500 else 32
+    marker_sz = 7 if len(df) > 4000 else (12 if len(df) > 500 else 32)
     edge_w = 0.0 if len(df) > 1000 else 0.35
     sc = ax.scatter(
         df["lon"],
@@ -237,7 +266,7 @@ def plot_egms_point_map(
         s=marker_sz,
         edgecolors="#1e293b",
         linewidths=edge_w,
-        alpha=0.88,
+        alpha=0.86,
         zorder=4,
     )
     cbar = fig.colorbar(sc, ax=ax, shrink=0.82, pad=0.02)
@@ -247,20 +276,26 @@ def plot_egms_point_map(
     )
 
     if hotspots_df is not None and not hotspots_df.empty:
-        hs_rows = hotspots_df[hotspots_df["slope_id"].astype(str).str.startswith("SU_HS_")].head(6)
+        obs_hs = hotspots_df.copy()
+        if "n_egms_points" in obs_hs.columns:
+            obs_hs = obs_hs[obs_hs["n_egms_points"] > 0]
+        obs_hs = obs_hs[obs_hs["slope_id"].astype(str) != "SU_CTRL_01"]
+        hs_pref = obs_hs[obs_hs["slope_id"].astype(str).str.startswith("SU_HS_")]
+        hs_rows = (hs_pref if not hs_pref.empty else obs_hs).head(6)
         if not hs_rows.empty:
             ax.scatter(
                 hs_rows["centroid_lon"],
                 hs_rows["centroid_lat"],
-                s=170,
+                s=155,
                 facecolors="none",
                 edgecolors="#111827",
                 linewidths=1.8,
-                label="Active Deformation Hotspots",
+                label="Top InSAR-Active Units",
                 zorder=7,
             )
             for _, hr in hs_rows.iterrows():
-                tag = str(hr["slope_id"]).replace("SU_", "")
+                sid_s = str(hr["slope_id"])
+                tag = sid_s.replace("SU_", "") if sid_s.startswith("SU_") else f"S{sid_s}"
                 ax.annotate(
                     tag,
                     (float(hr["centroid_lon"]), float(hr["centroid_lat"])),
@@ -278,15 +313,21 @@ def plot_egms_point_map(
                     zorder=8,
                 )
 
+    lon_min = float(df["lon"].min()) - 0.05 if len(df) else 25.8
+    lon_max = float(df["lon"].max()) + 0.05 if len(df) else 26.25
+    lat_min = float(df["lat"].min()) - 0.05 if len(df) else 46.85
+    lat_max = float(df["lat"].max()) + 0.05 if len(df) else 47.2
     for name, lx, ly in _BICAZ_LANDMARKS:
-        ax.scatter([lx], [ly], marker="^", s=55, color="#0f172a", zorder=5)
-        offset = (-68, 4) if name == "Bicaz Dam" else (6, 4)
+        if not (lon_min <= lx <= lon_max and lat_min <= ly <= lat_max):
+            continue
+        ax.scatter([lx], [ly], marker="^", s=50, color="#0f172a", zorder=5)
+        offset = (-66, 4) if name in ("Bicaz Dam", "Piatra Neamț") else (6, 4)
         ax.annotate(
             name,
             (lx, ly),
             xytext=offset,
             textcoords="offset points",
-            fontsize=8.5,
+            fontsize=8.2,
             fontweight="bold",
             color="#0f172a",
             bbox={"boxstyle": "round,pad=0.2", "fc": "white", "alpha": 0.82, "ec": "none"},
@@ -614,6 +655,141 @@ def plot_era5_hydrology_overview(era5_daily: pd.DataFrame, output_path: Path | s
     ax_sm.legend(loc="upper right", ncol=3, fontsize=8.5)
     ax_sm.xaxis.set_major_locator(mdates.YearLocator())
     ax_sm.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
+
+    fig.tight_layout()
+    fig.savefig(out, dpi=180)
+    plt.close(fig)
+    return out
+
+
+def plot_model_comparison_summary(
+    hazards_df: pd.DataFrame,
+    window_sens_df: pd.DataFrame,
+    output_path: Path | str,
+    watermark: str | None = None,
+) -> Path:
+    """Compare Models A-D across InSAR-observed hillslopes and rainfall-window sensitivity."""
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    obs = hazards_df.copy()
+    if "n_egms_points" in obs.columns:
+        obs = obs[obs["n_egms_points"] > 0].copy()
+    obs = obs.sort_values("H_D", ascending=True).reset_index(drop=True)
+
+    has_sens = window_sens_df is not None and not window_sens_df.empty
+    if has_sens:
+        fig, (ax_mod, ax_win) = plt.subplots(
+            1, 2, figsize=(13.6, max(5.2, 0.42 * len(obs) + 2.0)),
+            gridspec_kw={"width_ratios": [1.35, 1.0]},
+            dpi=160,
+        )
+    else:
+        fig, ax_mod = plt.subplots(
+            figsize=(8.6, max(5.0, 0.42 * len(obs) + 2.0)), dpi=160
+        )
+        ax_win = None
+
+    y_pos = np.arange(len(obs))
+    labels = []
+    for _, r in obs.iterrows():
+        sid = str(r["slope_id"])
+        tag = sid if sid.startswith("SU_") else f"S{sid}"
+        loc = str(r.get("slope_label") or "")
+        labels.append(f"{tag} ({loc})" if loc and loc != sid else tag)
+
+    model_specs = [
+        ("H_A", "Model A (Static Terrain)", "#64748b", "D"),
+        ("H_B", "Model B (Linear Vel)", "#2563eb", "o"),
+        ("H_C", "Model C (Changepoint)", "#d97706", "s"),
+        ("H_D", "Model D (Hydro WTC)", "#dc2626", "^"),
+    ]
+    present_cols = [c for c, _, _, _ in model_specs if c in obs.columns and obs[c].notna().any()]
+
+    if len(obs) > 0 and present_cols:
+        vals_mat = obs[present_cols].to_numpy(dtype=float)
+        row_min = np.nanmin(vals_mat, axis=1)
+        row_max = np.nanmax(vals_mat, axis=1)
+        ax_mod.hlines(y_pos, row_min, row_max, color="#cbd5e1", linewidth=2.2, zorder=1)
+
+        for col, lbl, color, marker in model_specs:
+            if col not in present_cols:
+                continue
+            ax_mod.scatter(
+                obs[col].to_numpy(dtype=float),
+                y_pos,
+                color=color,
+                marker=marker,
+                s=68,
+                edgecolor="white",
+                linewidth=0.6,
+                label=lbl,
+                zorder=4,
+            )
+
+    ax_mod.set_yticks(y_pos)
+    ax_mod.set_yticklabels(labels, fontsize=8.5)
+    ax_mod.set_xlim(0.0, 1.02)
+    ax_mod.set_xlabel("Normalized Hazard Score [0, 1]", fontsize=10)
+    ax_mod.set_title(
+        "Models A–D Hazard Comparison (InSAR-Observed Units)",
+        fontsize=11.5,
+        fontweight="bold",
+    )
+    ax_mod.grid(True, axis="x", linestyle=":", alpha=0.55)
+    ax_mod.legend(loc="lower right", fontsize=8.5, frameon=True)
+    _add_watermark(ax_mod, watermark)
+
+    if ax_win is not None and has_sens:
+        top_sids = obs.sort_values("H_D", ascending=False)["slope_id"].astype(str).head(6).tolist()
+        windows = sorted(window_sens_df["window_days"].dropna().unique().astype(int).tolist())
+        colors = plt.colormaps["tab10"](np.linspace(0.0, 0.85, max(len(top_sids), 1)))
+
+        for color, sid in zip(colors, top_sids, strict=False):
+            sub = (
+                window_sens_df[window_sens_df["slope_id"].astype(str) == sid]
+                .sort_values("window_days")
+            )
+            if sub.empty:
+                continue
+            tag = sid if sid.startswith("SU_") else f"S{sid}"
+            ax_win.plot(
+                sub["window_days"],
+                sub["H_D"],
+                marker="o",
+                linewidth=1.8,
+                markersize=5.5,
+                color=color,
+                label=tag,
+            )
+
+        # Annotate Spearman rank stability vs 30-day baseline across windows
+        rho_by_w = (
+            window_sens_df.groupby("window_days")["spearman_vs_30d"].first().to_dict()
+        )
+        y_top = min(0.98, float(window_sens_df["H_D"].max()) + 0.08)
+        for w in windows:
+            rho = rho_by_w.get(w)
+            if rho is not None and np.isfinite(rho):
+                ax_win.text(
+                    w,
+                    y_top,
+                    f"ρ={rho:.2f}",
+                    ha="center",
+                    va="bottom",
+                    fontsize=7.8,
+                    color="#334155",
+                )
+
+        ax_win.set_xticks(windows)
+        ax_win.set_xticklabels([f"{w}d" for w in windows])
+        ax_win.set_ylim(0.0, min(1.08, y_top + 0.08))
+        ax_win.set_xlabel("Antecedent Cumulative Rainfall Window", fontsize=10)
+        ax_win.set_ylabel("Model D Score (H_D)", fontsize=10)
+        ax_win.set_title("Model D Rainfall-Window Sensitivity", fontsize=11.5, fontweight="bold")
+        ax_win.grid(True, linestyle=":", alpha=0.55)
+        ax_win.legend(loc="lower right", ncol=2, fontsize=8.2, frameon=True)
+        _add_watermark(ax_win, watermark)
 
     fig.tight_layout()
     fig.savefig(out, dpi=180)

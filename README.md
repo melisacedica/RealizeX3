@@ -59,7 +59,7 @@ flowchart LR
 | **Person 2** — *Spatial GIS Lead* | Static 2D/3D rasters, Copernicus GLO-30 DEM, 73 DN15 impacts (Cimpoeșu, 2025), Model A, `slope_id` delineation & downslope links | [`src/bicaz_lifeline/geomorph/`](src/bicaz_lifeline/geomorph/) | [`notebooks/02_geomorph/`](notebooks/02_geomorph/) | `p2/*` |
 | **Person 3** — *Network Science Lead* | OSMnx/NetworkX directed road graph, GHSL population & emergency overlays, closure simulations, LII, Models A–D ranking | [`src/bicaz_lifeline/network/`](src/bicaz_lifeline/network/) | [`notebooks/03_network/`](notebooks/03_network/) | `p3/*` |
 
-See [`docs/INTERFACES.md`](docs/INTERFACES.md) for the exact `slope_id` and `edge_id` file schemas and [`docs/WEEK1_DELIVERABLES.md`](docs/WEEK1_DELIVERABLES.md) for Week 1 milestones.
+See [`docs/INTERFACES.md`](docs/INTERFACES.md) for the exact `slope_id` and `edge_id` file schemas and [`docs/DELIVERABLES.md`](docs/DELIVERABLES.md) for project deliverables & workstream status.
 
 ---
 
@@ -89,8 +89,11 @@ bicaz-lifeline/
 │   ├── processed/            # Per-role clean outputs
 │   └── shared/               # Cross-team handoff artifacts (slope_id & edge_id contracts)
 ├── docs/
-│   ├── INTERFACES.md         # Shared schema specs (slope_id, edge_id, H_A–H_D, LII)
-│   └── WEEK1_DELIVERABLES.md # Week 1 checklist & Bicaz go/no-go verdict template
+│   ├── INTERFACES.md              # Shared schema specs (slope_id, edge_id, H_A–H_D, LII)
+│   ├── DELIVERABLES.md            # Project deliverables & workstream progress tracker
+│   ├── TEAM_ROLES_AND_NEXT_STEPS.md # Per-role handoffs & remaining integration steps
+│   ├── INSAR_HYDRO_WALKTHROUGH.md # InSAR & hydrology walkthrough, milestones & end goal
+│   └── PERSON1_TUTORIAL.md        # Radar physics, hydrology & DSP masterclass
 ├── notebooks/
 │   ├── 01_insar_hydro/       # Person 1 exploratory & plotting notebooks
 │   ├── 02_geomorph/          # Person 2 GIS / terrain notebooks
@@ -136,10 +139,10 @@ pytest
 
 ---
 
-## Week 1 Milestones
+## Workstream Status & Deliverables
 
-- [x] **Person 1**: EGMS point map, dual-axis displacement vs. rainfall plots, Bicaz feasibility verdict, and hillslope-integrated Models A–D hazard export (`data/shared/slope_hazards.parquet`).
-- [ ] **Person 2**: Terrain & landslide map, GeoPackage of candidate `slope_id` polygons + historical DN15 impact points, and validation dataset table.
-- [x] **Person 3**: Working NetworkX road graph, population-weighted network map, and preliminary DN15 road-closure simulation. See [pilot population/LII results](docs/NETWORK_POPULATION_RESULTS.md) for outputs and remaining validation.
+- [x] **Person 1 (InSAR & Hydrology)**: Multi-tile Sentinel-1 EGMS L3 (`20,925` scatterers) + 6-station ERA5-Land forcing, 38-unit `EPSG:3844` spatial join, Models B–D & rainfall-window sensitivity, contract-validated [`data/shared/slope_hazards.parquet`](data/shared/slope_hazards.parquet), report ([`outputs/reports/p1_insar_hazard_report.md`](outputs/reports/p1_insar_hazard_report.md)), and executed analysis notebook ([`notebooks/01_insar_hydro/01_insar_hydro_analysis.ipynb`](notebooks/01_insar_hydro/01_insar_hydro_analysis.ipynb)).
+- [ ] **Person 2 (Geomorphology & GIS)**: GLO-30 DEM derivatives, 38 hillslope units (`dn15_geomorphology_hazard_3844.gpkg`), hazard maps, and initial crosswalk (`outputs/slope_edge_links.parquet`) completed; remaining: contract schema normalization into `data/shared/slope_edge_links.parquet` and georeferencing the 73 historical DN15 impacts (Cimpoeșu, 2025).
+- [ ] **Person 3 (Road Network & LII)**: OSMnx road graph (`data/shared/road_edges.gpkg`), GHSL 2020 population allocation, pilot LII scenarios ([`docs/NETWORK_POPULATION_RESULTS.md`](docs/NETWORK_POPULATION_RESULTS.md)), and `rank` evaluation engine completed; remaining: expanded DN15 closure sweep and final `data/shared/lii_rankings.parquet`.
 
-Track full details in [`docs/WEEK1_DELIVERABLES.md`](docs/WEEK1_DELIVERABLES.md).
+Track full deliverables in [`docs/DELIVERABLES.md`](docs/DELIVERABLES.md) and per-role next steps in [`docs/TEAM_ROLES_AND_NEXT_STEPS.md`](docs/TEAM_ROLES_AND_NEXT_STEPS.md).

@@ -23,7 +23,7 @@ Each teammate is free to choose their own internal tools and file formats inside
 | `H_A` | `float` | Yes (Model A) | Regional susceptibility / static geomorphology score (normalized `[0, 1]`). |
 | `has_historical_impact` | `bool` | Recommended | Whether unit contains ≥1 documented DN15 impact point (Cimpoeșu, 2025). |
 
-> **Week 1 Bootstrap Note**: Before Person 2 finalizes `slope_units.gpkg`, Person 1 can run point-level & grid/buffer-level prototypes around DN15 and swap in `slope_units.gpkg` seamlessly once delivered.
+> **Standalone Mode**: When `slope_units.gpkg` is omitted, `insar_hydro` automatically clusters active scatterers into kinematic hotspot units and switches to hillslope polygons once a GeoPackage is provided.
 
 ### 1B. Slope Hazard Scores Table — `data/shared/slope_hazards.parquet`
 - **Producer**: Person 1 (Time-Series & DSP Lead; passes through Person 2's `H_A`)

@@ -3,7 +3,6 @@ import os
 import geopandas as gpd
 import matplotlib.pyplot as plt
 import numpy as np
-import pandas as pd
 
 SHARED_EDGES_PATH = os.path.join("data", "shared", "road_edges.gpkg")
 SLOPES_GPKG_PATH = os.path.join("data", "processed", "dn15_geomorphology_hazard_3844.gpkg")

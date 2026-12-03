@@ -6,7 +6,11 @@ import numpy as np
 
 SHARED_DIR = os.path.join("data", "shared")
 SHARED_EDGES_PATH = os.path.join(SHARED_DIR, "road_edges.gpkg")
-SLOPES_GPKG_PATH = os.path.join("data", "processed", "dn15_geomorphology_hazard_3844.gpkg")
+SLOPES_CANDIDATES = [
+    os.path.join("data", "processed", "p2_geomorph", "dn15_geomorphology_hazard_3844.gpkg"),
+    os.path.join("data", "processed", "dn15_geomorphology_hazard_3844.gpkg"),
+]
+SLOPES_GPKG_PATH = next((p for p in SLOPES_CANDIDATES if os.path.exists(p)), SLOPES_CANDIDATES[1])
 OUT_DIR = "outputs"
 os.makedirs(SHARED_DIR, exist_ok=True)
 os.makedirs(OUT_DIR, exist_ok=True)
@@ -24,7 +28,6 @@ road_edges = gpd.read_file(SHARED_EDGES_PATH)
 if road_edges.index.name or any(n is not None for n in road_edges.index.names):
     road_edges = road_edges.reset_index()
 
-print(f"   -> Coloane gasite in road_edges.gpkg: {list(road_edges.columns)}")
 if "edge_id" not in road_edges.columns:
     if {"u", "v", "key"}.issubset(road_edges.columns):
         road_edges["edge_id"] = (
@@ -37,6 +40,7 @@ if "edge_id" not in road_edges.columns:
     else:
         raise KeyError("Fisierul road_edges.gpkg nu contine 'edge_id' sau '(u, v, key)'.")
 
+road_edges["edge_id"] = road_edges["edge_id"].astype(str)
 road_3844 = road_edges.to_crs("EPSG:3844").copy()
 
 slopes = gpd.read_file(SLOPES_GPKG_PATH, layer="candidate_slopes")
@@ -82,9 +86,9 @@ crosswalk = gpd.sjoin(
 ).drop(columns=["index_right"], errors="ignore")
 
 # -------------------------------------------------------------------------
-# 3. Calcul exposure_weight si standardizare contract (slope_id str + categorii)
+# 3. Calcul exposure_weight pur geometric + standardizare contract
 # -------------------------------------------------------------------------
-print("3/4 Calcul pondere de expunere (exposure_weight) si incertitudine...")
+print("3/4 Calcul pondere geometrica (exposure_weight) si incertitudine...")
 
 orig_slope_geom = plausible_slopes.set_index("slope_id")["geometry"]
 orig_road_geom = road_3844.set_index("edge_id")["geometry"]
@@ -107,10 +111,10 @@ for _, row in crosswalk.iterrows():
 crosswalk["dist_to_edge_m"] = exact_dists
 crosswalk["contact_ratio"] = np.round(contact_ratios, 3)
 
+# Expunere pur geometrica (independenta de H_A / H_B pentru a evita dubla numarare)
 prox_w = np.exp(-crosswalk["dist_to_edge_m"] / 100.0)
-haz_w = (crosswalk["hazard_score_100"].fillna(50.0) / 100.0).clip(0.05, 1.0)
 contact_w = 0.4 + 0.6 * crosswalk["contact_ratio"]
-crosswalk["exposure_weight"] = (prox_w * haz_w * contact_w).clip(0.01, 1.0).round(4)
+crosswalk["exposure_weight"] = (prox_w * contact_w).clip(0.01, 1.0).round(4)
 
 
 def get_agreed_uncertainty(row):
@@ -136,8 +140,6 @@ ordered_cols += [
     "exposure_weight",
     "dist_to_edge_m",
     "contact_ratio",
-    "hazard_score_100",
-    "clasa_risc",
     "p2_segment_id",
 ]
 ordered_cols = [c for c in ordered_cols if c in crosswalk.columns]
@@ -149,12 +151,14 @@ links_df = (
     .reset_index(drop=True)
 )
 links_df["slope_id"] = links_df["slope_id"].astype(str)
+links_df["edge_id"] = links_df["edge_id"].astype(str)
 
 # -------------------------------------------------------------------------
-# 4. Export data/shared/slope_edge_links.parquet si fisiere de revizie
+# 4. Export data/shared/slope_edge_links.parquet si data/shared/slope_units.gpkg
 # -------------------------------------------------------------------------
-print("4/4 Export data/shared/slope_edge_links.parquet si harta de revizie...")
+print("4/4 Export data/shared/slope_edge_links.parquet si slope_units.gpkg...")
 parquet_out = os.path.join(SHARED_DIR, "slope_edge_links.parquet")
+slope_units_out = os.path.join(SHARED_DIR, "slope_units.gpkg")
 review_csv = os.path.join(OUT_DIR, "slope_edge_links_review.csv")
 review_png = os.path.join(OUT_DIR, "harta_verificare_crosswalk.png")
 
@@ -166,6 +170,17 @@ except ImportError as exc:
     ) from exc
 
 links_df.to_csv(review_csv, index=False)
+
+# Pregatire strat canonic slope_units (EPSG:3844) cu slope_id str, H_A si has_historical_impact
+su_export = slopes.copy()
+su_export["slope_id"] = su_export["slope_id"].astype(str)
+su_export["H_A"] = su_export["morpho_index"].astype(float)
+hist_col = su_export["historical_hits"] if "historical_hits" in su_export.columns else 0
+su_export["has_historical_impact"] = pd.Series(hist_col, index=su_export.index).fillna(0) > 0
+
+if os.path.exists(slope_units_out):
+    os.remove(slope_units_out)
+su_export.to_file(slope_units_out, layer="slope_units", driver="GPKG")
 
 fig, ax = plt.subplots(figsize=(14, 8))
 slopes.plot(
@@ -190,7 +205,6 @@ road_3844.plot(
     alpha=0.5,
     label="Retea road_edges.gpkg",
 )
-
 exposed_edges = road_3844[road_3844["edge_id"].isin(links_df["edge_id"])]
 exposed_edges.plot(
     ax=ax,
@@ -198,7 +212,6 @@ exposed_edges.plot(
     linewidth=2.4,
     label="Arce expuse (in slope_edge_links)",
 )
-
 ax.set_title(
     "Verificare Crosswalk: Versanti (slope_id) -> Arcele Retelei Oficiale (road_edges.gpkg)"
 )
@@ -208,11 +221,8 @@ ax.grid(True, linestyle="--", alpha=0.3)
 plt.tight_layout()
 plt.savefig(review_png, dpi=200)
 
-print("\n=== REZUMAT CROSSWALK SLOPE -> ROAD EDGES ===")
-print(f"Total versanti analizati:              {len(slopes)}")
-print(f"Versanti cu expunere plauzibila:       {links_df['slope_id'].nunique()}")
-print(f"Arce unice expuse (road_edges.gpkg):   {links_df['edge_id'].nunique()}")
-print(f"Total legaturi (slope_id, edge_id):    {len(links_df)}")
-print(f"Tip coloana slope_id:                  {links_df['slope_id'].dtype}")
-print("\nDistributie uncertainty_category:")
+print("\n=== REZUMAT CONTRACT PARTAJAT PERSON 2 ===")
+print(f"slope_edge_links.parquet: {len(links_df)} legaturi | tipuri: {dict(links_df.dtypes)}")
+print(f"slope_units.gpkg:         {len(su_export)} versanti | cu impact istoric: "
+      f"{int(su_export['has_historical_impact'].sum())}")
 print(links_df["uncertainty_category"].value_counts().to_string())

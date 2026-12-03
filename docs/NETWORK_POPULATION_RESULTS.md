@@ -1,5 +1,9 @@
 # Person 3 — Population-weighted preliminary closure results
 
+This records the original five-link/five-footprint pilot. The subsequent
+[complete DN15 assessment](NETWORK_DN15_FULL_RESULTS.md) covers all 131 eligible
+physical links and includes detailed case maps; the pilot results below are retained.
+
 The road graph, shared edge layer, population-weighted map and initial closure/LII
 outputs have now been computed using the local GHSL 2020 raster. Models A–D risk
 rankings remain pending the team's slope hazards and slope-to-edge exposure tables.

@@ -1,0 +1,47 @@
+{
+  "graph_sha256": "2229e39c986d50f75761cfe6e72efed7b6e2551aea196c31f324ef27c9f61eae",
+  "metrics": {
+    "scenario_id": "single_11599876643_384755230_0",
+    "kind": "single_link",
+    "n_closed_edges": 2,
+    "delay_cap_min": 60.0,
+    "baseline_reachable_origins": 961,
+    "baseline_unreachable_origins": 0,
+    "newly_unreachable_origins": 0,
+    "mean_delay_min_unweighted": 19.28394277185271,
+    "lii": 0.400130228833301,
+    "isolated_pop": 0.0,
+    "baseline_served_pop": 23207.739499659743,
+    "baseline_unserved_pop": 0.0,
+    "mean_delay_min": 25.800267181408028,
+    "assessed_population": 23207.739499659743,
+    "population_basis": "origin_population",
+    "impact_profile": "99014a9649f18cb9bd82382d57ecaeb8bb5d57483d7d9c0afa53a68cdf4478bf",
+    "rank_lii": 2,
+    "rank_isolated_pop": 2,
+    "selection_reason": "Next highest LII with a distinct impact profile"
+  },
+  "example_route": {
+    "origin_id": "POP_NODE_2749489013",
+    "node": 2749489013,
+    "lon": 26.0769911,
+    "lat": 46.9064076,
+    "population": 237.40915325284004,
+    "selection": "Largest population-times-delay burden among still-served origins",
+    "baseline": {
+      "facility_id": "bicaz_hospital",
+      "facility": "Bicaz hospital",
+      "minutes": 2.707391239104298
+    },
+    "closure": {
+      "facility_id": "targu_neamt_hospital",
+      "facility": "T\u00e2rgu Neam\u021b hospital",
+      "minutes": 71.41775643018619
+    }
+  },
+  "closed_edge_ids": [
+    "11599876643_384755230_0",
+    "384755230_11599876643_0"
+  ],
+  "delay_cap_min": 60
+}

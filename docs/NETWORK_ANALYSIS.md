@@ -5,6 +5,11 @@ has run. See [population results](NETWORK_POPULATION_RESULTS.md) for the actual
 outputs, exclusions and initial LII metrics. The unweighted workflow below remains
 available; the previous unweighted output is archived under `scenarios_unweighted/`.
 
+The [complete DN15 follow-up](NETWORK_DN15_FULL_RESULTS.md) evaluates all 131
+eligible physical links using `scenarios --all-links --single-only` and the same
+frozen graph/population. It adds source-checked `case-maps` outputs without
+overwriting the original pilot assessment.
+
 The network package implements population allocation, physical-link and footprint
 closures, an initial LII definition, and Models A–D ranking. The population and team
 inputs may be supplied later. Their absence never creates invented population,
@@ -124,6 +129,15 @@ is never copied onto each affected edge. Per-edge rankings use single physical
 link closures only. Reverse edges of that physical link share its consequences.
 
 ## Team hazard integration
+
+The [slope-data adapter](NETWORK_SLOPE_INTEGRATION.md) now connects Person 2's
+canonical-ID crosswalk to the complete DN15 consequences without model scores.
+Run `integrate-slopes` with explicit source paths to preserve source confidence
+and weights, compute a geometry-only proxy, and report mapping/simulation gaps.
+Corrected producer exposure categories pass through unchanged; only legacy
+confidence labels use a provisional `indirect_or_uncertain` fallback.
+This local preparation does not publish shared risk rankings or replace shared
+contracts; see that document for the computed coverage and remaining review.
 
 Once real population consequences, `slope_hazards.parquet`, and
 `slope_edge_links.parquet` exist:

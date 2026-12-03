@@ -1,0 +1,27 @@
+{
+  "slope_units": 38,
+  "linked_slopes": 20,
+  "slopes_without_mapping": 18,
+  "slope_edge_pairs": 10817,
+  "linked_directed_edges": 5268,
+  "road_snapshot_directed_edges": 13422,
+  "assessed_directed_edges": 255,
+  "assessed_physical_links": 131,
+  "assessed_linked_slopes": 6,
+  "assessed_edges_with_mapping": 255,
+  "linked_edges_without_consequences": 5013,
+  "assessed_slope_edge_pairs": 514,
+  "source_category_counts": {
+    "direct": 10801,
+    "probable": 12,
+    "indirect_or_uncertain": 4
+  },
+  "adapted_category_counts": {
+    "direct": 10801,
+    "probable": 12,
+    "indirect_or_uncertain": 4
+  },
+  "category_origins": {
+    "producer_contract": 10817
+  }
+}

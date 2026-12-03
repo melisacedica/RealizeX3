@@ -52,17 +52,20 @@ def validate_scenarios(graph: nx.MultiDiGraph, scenarios: list[ClosureScenario])
 
 
 def build_scenarios(
-    graph: nx.MultiDiGraph, *, max_links: int = 5, radius_m: float = 250,
+    graph: nx.MultiDiGraph, *, max_links: int | None = 5, radius_m: float = 250,
     bbox: tuple[float, float, float, float] | None = None,
     projected_crs: str = "EPSG:32635",
+    include_footprints: bool = True,
 ) -> list[ClosureScenario]:
     """Sample DN15 links south-to-north; buffer their midpoints to create footprints.
 
     Footprints close every intersecting directed road edge, including roads other
     than DN15. They are geometric hypothetical scenarios, not mapped landslides.
+    ``max_links=None`` selects every eligible physical link; disabling footprints
+    produces only the individual physical-link closures used for per-edge LII.
     """
-    if max_links < 1 or int(max_links) != max_links:
-        raise ValueError("max_links must be a positive integer.")
+    if max_links is not None and (max_links < 1 or int(max_links) != max_links):
+        raise ValueError("max_links must be a positive integer, or None for all links.")
     if not math.isfinite(radius_m) or radius_m <= 0:
         raise ValueError("Footprint radius must be positive and finite.")
     edges = road_edges_from_graph(graph).set_index("edge_id")
@@ -89,12 +92,16 @@ def build_scenarios(
     candidates = sorted(groups.items(), key=lambda item: item[1][:3])
     if not candidates:
         raise ValueError("No DN15 physical links intersect the requested study area.")
-    positions = np.linspace(0, len(candidates) - 1, min(max_links, len(candidates)), dtype=int)
+    positions = (range(len(candidates)) if max_links is None else np.linspace(
+        0, len(candidates) - 1, min(max_links, len(candidates)), dtype=int
+    ))
     scenarios = []
     index = graph_edge_index(graph)
     for position in positions:
         group, (_, _, seed, centre) = candidates[position]
         scenarios.append(ClosureScenario(f"single_{group[0]}", "single_link", group, (seed,)))
+        if not include_footprints:
+            continue
         footprint = centre.buffer(radius_m)
         affected = set(projected.index[projected.intersects(footprint)])
         # Keep physical reverse/parallel representations consistent even if geometry differs.

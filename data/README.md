@@ -28,3 +28,14 @@ Person 3 scenario sweeps live in `processed/p3_network/scenarios/`; population
 allocations will live in `processed/p3_network/population/`. See
 [`docs/NETWORK_ANALYSIS.md`](../docs/NETWORK_ANALYSIS.md) for source manifests,
 missing-input behavior and the population/LII/model-ranking commands.
+
+The full physical-link follow-up is under `processed/p3_network/dn15_full/`;
+see [its results and reproduction commands](../docs/NETWORK_DN15_FULL_RESULTS.md).
+Selected summaries, cases and manifests are tracked. The larger per-origin CSV
+remains ignored and can be regenerated from the frozen input snapshot.
+
+The provisional slope adapter writes `processed/p3_network/slope_integration/`.
+Its compact normalized crosswalk, consequence join, coverage tables and manifests
+are allowlisted; the duplicate polygon audit GeoPackage remains ignored. See
+[slope integration methods and results](../docs/NETWORK_SLOPE_INTEGRATION.md).
+It preserves Person 2's source inputs and does not publish shared model rankings.

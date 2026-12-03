@@ -11,22 +11,28 @@ from matplotlib.patches import Patch
 from shapely.geometry import Point
 from shapely.ops import linemerge
 
-OUT_DIR = os.path.join("data", "processed")
-DEM_PATH = os.path.join(OUT_DIR, "dem_dn15_30m_3844.tif")
-SLOPES_PATH = os.path.join(OUT_DIR, "hillslopes_hazard_3844.gpkg")
-EDGES_PATH = os.path.join(OUT_DIR, "dn15_edges_hazard_3844.gpkg")
-POINTS_CSV = os.path.join(OUT_DIR, "p2_geomorph", "cimpoesu_2025_points.csv")
-os.makedirs(os.path.dirname(POINTS_CSV), exist_ok=True)
+P2_DIR = os.path.join("data", "processed", "p2_geomorph")
+BASE_PROC = os.path.join("data", "processed")
+os.makedirs(P2_DIR, exist_ok=True)
 
-# 1. Incarcare versanti (slope_id) si segmente DN15 (edge_id)
+
+def find_input(filename):
+    for folder in [P2_DIR, BASE_PROC]:
+        cand = os.path.join(folder, filename)
+        if os.path.exists(cand):
+            return cand
+    return os.path.join(BASE_PROC, filename)
+
+
+DEM_PATH = find_input("dem_dn15_30m_3844.tif")
+SLOPES_PATH = find_input("hillslopes_hazard_3844.gpkg")
+EDGES_PATH = find_input("dn15_edges_hazard_3844.gpkg")
+POINTS_CSV = os.path.join(P2_DIR, "cimpoesu_2025_points.csv")
+SHARED_ROADS = os.path.join("data", "shared", "road_edges.gpkg")
 
 print("1/4 Incarcare straturi procesate (Model A + Segmente DN15)...")
 su = gpd.read_file(SLOPES_PATH)
 edges = gpd.read_file(EDGES_PATH)
-
-# 2. Atribuire categorii explicite de incertitudine (slope_id -> edge_id)
-
-print("2/4 Calcul categorii explicite de incertitudine...")
 
 
 def classify_uncertainty(row):
@@ -54,9 +60,7 @@ unc_res = su.apply(classify_uncertainty, axis=1)
 su["uncertainty_category"] = [r[0] for r in unc_res]
 su["uncertainty_reason"] = [r[1] for r in unc_res]
 
-# 3. Georeferentiere puncte istorice (Cimpoesu, 2025) - GPS sau Km DN15
-
-print("3/4 Verificare si georeferentiere puncte istorice (Cimpoesu, 2025)...")
+print("2/4 Georeferentiere puncte istorice (Cimpoesu, 2025)...")
 if not os.path.exists(POINTS_CSV):
     template_df = pd.DataFrame(
         columns=["point_id", "location_name", "km_dn15", "lat", "lon", "hazard_type", "notes"]
@@ -69,8 +73,8 @@ hist_cols = [
     "point_id",
     "location_name",
     "hazard_type",
-    "matched_slope_id",
-    "matched_edge_id",
+    "slope_id",
+    "edge_id",
     "geometry",
 ]
 hist_gdf = gpd.GeoDataFrame(columns=hist_cols, geometry="geometry", crs="EPSG:3844")
@@ -107,11 +111,12 @@ if len(pts_df) > 0:
         has_valid_points = True
         hist_gdf = gpd.GeoDataFrame(valid_rows, geometry=geoms, crs="EPSG:3844")
         if "point_id" not in hist_gdf.columns or hist_gdf["point_id"].isna().all():
-            hist_gdf["point_id"] = np.arange(1, len(hist_gdf) + 1)
+            hist_gdf["point_id"] = [f"CIM2025_{i + 1:02d}" for i in range(len(hist_gdf))]
 
+        su_renamed = su.rename(columns={"edge_id": "p2_segment_id"})
         match_cols = [
             "slope_id",
-            "edge_id",
+            "p2_segment_id",
             "clasa_risc",
             "hazard_score_100",
             "uncertainty_category",
@@ -120,21 +125,71 @@ if len(pts_df) > 0:
         su_match = (
             gpd.sjoin_nearest(
                 hist_gdf[["point_id", "geometry"]],
-                su[match_cols],
+                su_renamed[match_cols],
                 how="left",
                 distance_col="dist_to_slope_m",
             )
             .drop(columns=["index_right"], errors="ignore")
             .drop_duplicates(subset=["point_id"])
         )
-
         hist_gdf = hist_gdf.merge(su_match.drop(columns=["geometry"]), on="point_id", how="left")
-        hit_counts = hist_gdf.groupby("slope_id").size()
+
+        if os.path.exists(SHARED_ROADS):
+            roads = gpd.read_file(SHARED_ROADS)
+            if roads.index.name or any(n is not None for n in roads.index.names):
+                roads = roads.reset_index()
+            if "edge_id" not in roads.columns and {"u", "v", "key"}.issubset(roads.columns):
+                roads["edge_id"] = (
+                    roads["u"].astype(str)
+                    + "_"
+                    + roads["v"].astype(str)
+                    + "_"
+                    + roads["key"].astype(str)
+                )
+            roads_3844 = roads.to_crs("EPSG:3844")
+            road_match = (
+                gpd.sjoin_nearest(
+                    hist_gdf[["point_id", "geometry"]],
+                    roads_3844[["edge_id", "geometry"]],
+                    how="left",
+                    distance_col="dist_to_road_edge_m",
+                )
+                .drop(columns=["index_right"], errors="ignore")
+                .drop_duplicates(subset=["point_id"])
+            )
+            hist_gdf = hist_gdf.merge(
+                road_match.drop(columns=["geometry"]), on="point_id", how="left"
+            )
+        else:
+            hist_gdf["edge_id"] = hist_gdf["p2_segment_id"].astype(str)
+
+        hist_gdf["slope_id"] = hist_gdf["slope_id"].astype(str)
+        hist_gdf["edge_id"] = hist_gdf["edge_id"].astype(str)
+
+        hit_counts = hist_gdf.groupby(hist_gdf["slope_id"].astype(int)).size()
         su["historical_hits"] = su["slope_id"].map(hit_counts).fillna(0).astype(int)
 
-# 4. Generare Tabel de Validare si Pachet GeoPackage Final
+print("3/4 Export tabel potrivire (point_id, slope_id, edge_id) si validare...")
+matched_cols = [
+    c
+    for c in [
+        "point_id",
+        "location_name",
+        "km_dn15",
+        "lat",
+        "lon",
+        "slope_id",
+        "edge_id",
+        "p2_segment_id",
+        "clasa_risc",
+        "hazard_score_100",
+        "rehab_2019_sector",
+    ]
+    if c in hist_gdf.columns
+]
+matched_csv = os.path.join(P2_DIR, "matched_historical_impacts.csv")
+hist_gdf[matched_cols].to_csv(matched_csv, index=False)
 
-print("4/4 Export fisiere finale (GeoPackage + Tabel Validare + Harta)...")
 val_summary = su.groupby(["clasa_risc", "uncertainty_category"], as_index=False).agg(
     numar_versanti=("slope_id", "count"),
     suprafata_totala_ha=("area_m2", lambda s: round(s.sum() / 10000.0, 1)),
@@ -151,16 +206,18 @@ if has_valid_points and val_summary["evenimente_istorice"].sum() > 0:
 else:
     val_summary["pondere_evenimente_pct"] = np.nan
 
-val_csv_path = os.path.join(OUT_DIR, "dn15_validation_table.csv")
+val_csv_path = os.path.join(P2_DIR, "dn15_validation_table.csv")
 val_summary.to_csv(val_csv_path, index=False)
 
-final_gpkg = os.path.join(OUT_DIR, "dn15_geomorphology_hazard_3844.gpkg")
-if os.path.exists(final_gpkg):
-    os.remove(final_gpkg)
-
-su.to_file(final_gpkg, layer="candidate_slopes", driver="GPKG")
-edges.to_file(final_gpkg, layer="dn15_road_segments", driver="GPKG")
-hist_gdf.to_file(final_gpkg, layer="historical_impact_points", driver="GPKG")
+print("4/4 Export GeoPackage final si harta geomorfologica...")
+for target_dir in [P2_DIR, BASE_PROC]:
+    os.makedirs(target_dir, exist_ok=True)
+    final_gpkg = os.path.join(target_dir, "dn15_geomorphology_hazard_3844.gpkg")
+    if os.path.exists(final_gpkg):
+        os.remove(final_gpkg)
+    su.to_file(final_gpkg, layer="candidate_slopes", driver="GPKG")
+    edges.to_file(final_gpkg, layer="dn15_road_segments", driver="GPKG")
+    hist_gdf.to_file(final_gpkg, layer="historical_impact_points", driver="GPKG")
 
 with rasterio.open(DEM_PATH) as src:
     dem = src.read(1).astype(np.float32)
@@ -181,10 +238,8 @@ color_map = {
 
 fig, ax = plt.subplots(figsize=(14, 8))
 ax.imshow(hillshade, cmap="gray", extent=extent, alpha=0.55, zorder=1)
-
 su["plot_color"] = su["clasa_risc"].map(color_map).fillna("#cccccc")
 su.plot(ax=ax, color=su["plot_color"], edgecolor="#444444", linewidth=0.25, alpha=0.72, zorder=2)
-
 edges.plot(ax=ax, color="#111111", linewidth=2.2, zorder=3)
 
 legend_elements = [
@@ -223,8 +278,7 @@ ax.set_ylabel("Northing [m] (Stereo 70 / EPSG:3844)")
 ax.grid(True, linestyle="--", alpha=0.3)
 plt.tight_layout()
 
-final_map_png = os.path.join(OUT_DIR, "harta_geomorfologica_risc_dn15.png")
+final_map_png = os.path.join(P2_DIR, "harta_geomorfologica_risc_dn15.png")
 plt.savefig(final_map_png, dpi=240)
-
 print(f"\n=== VALIDARE CU {len(hist_gdf)} PUNCTE ISTORICE FINALIZATA ===")
 print(val_summary.to_string(index=False))

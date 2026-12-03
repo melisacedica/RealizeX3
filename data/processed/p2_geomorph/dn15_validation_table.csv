@@ -1,10 +1,10 @@
 clasa_risc,uncertainty_category,numar_versanti,suprafata_totala_ha,panta_medie_deg,viteza_egms_medie_mm_an,evenimente_istorice,pondere_versanti_pct,pondere_evenimente_pct
-1 - Foarte scăzut,2 - Incertitudine Medie,3,765.9,13.8,1.86,0,7.9,
-1 - Foarte scăzut,3 - Incertitudine Ridicată,18,1022.4,19.72,,0,47.4,
-2 - Scăzut,2 - Incertitudine Medie,1,82.8,1.19,1.49,0,2.6,
-2 - Scăzut,3 - Incertitudine Ridicată,3,24.4,19.49,,0,7.9,
-3 - Mediu,1 - Incertitudine Scăzută,1,341.3,6.77,0.68,0,2.6,
-4 - Ridicat,1 - Incertitudine Scăzută,7,29806.9,13.99,1.22,0,18.4,
-4 - Ridicat,2 - Incertitudine Medie,2,5.7,24.18,,0,5.3,
-5 - Foarte ridicat,1 - Incertitudine Scăzută,2,28127.2,15.8,1.22,0,5.3,
-5 - Foarte ridicat,2 - Incertitudine Medie,1,4.0,24.11,,0,2.6,
+1 - Foarte scăzut,2 - Incertitudine Medie,3,765.9,13.8,1.86,0,7.9,0.0
+1 - Foarte scăzut,3 - Incertitudine Ridicata,18,1022.4,19.72,,0,47.4,0.0
+2 - Scăzut,2 - Incertitudine Medie,1,82.8,1.19,1.49,0,2.6,0.0
+2 - Scăzut,3 - Incertitudine Ridicata,3,24.4,19.49,,0,7.9,0.0
+3 - Mediu,1 - Incertitudine Scazuta,1,341.3,6.77,0.68,0,2.6,0.0
+4 - Ridicat,1 - Incertitudine Scazuta,7,29806.9,13.99,1.22,41,18.4,56.2
+4 - Ridicat,2 - Incertitudine Medie,2,5.7,24.18,,0,5.3,0.0
+5 - Foarte ridicat,1 - Incertitudine Scazuta,2,28127.2,15.8,1.22,32,5.3,43.8
+5 - Foarte ridicat,2 - Incertitudine Medie,1,4.0,24.11,,0,2.6,0.0

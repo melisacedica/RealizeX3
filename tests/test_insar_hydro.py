@@ -14,8 +14,10 @@ from bicaz_lifeline.insar_hydro.egms import (
     combine_l3_vertical_east_west,
     compute_egms_tiles_for_bbox,
     epsg3035_to_wgs84,
+    infer_l2b_track_and_orbit,
     load_egms_by_product,
     load_egms_points,
+    load_l2b_tracks_for_geometries,
     quality_filter_egms,
     wgs84_to_epsg3035,
 )
@@ -26,13 +28,19 @@ from bicaz_lifeline.insar_hydro.feasibility import (
 )
 from bicaz_lifeline.insar_hydro.models import (
     aggregate_by_slope_unit,
+    aggregate_l2b_multitrack_by_slope_unit,
     assign_provisional_hotspot_units,
+    build_hybrid_l3_l2b_inputs,
     build_slope_hazards_table,
     compute_model_b_velocity,
     compute_model_c_changepoints,
     compute_model_d_hydro_wtc,
     evaluate_model_sensitivity,
     load_slope_units,
+)
+from bicaz_lifeline.insar_hydro.validation import (
+    evaluate_historical_validation,
+    evaluate_rehab_corridor_l2b,
 )
 from bicaz_lifeline.insar_hydro.viz import (
     plot_dual_axis_displacement_rainfall,
@@ -518,3 +526,177 @@ def test_model_sensitivity_and_parquet_export(tmp_path: Path) -> None:
     reloaded = pd.read_parquet(pq_path)
     assert all(isinstance(v, str) for v in reloaded["slope_id"])
     validate_slope_hazards(reloaded, allow_null_ha=False)
+
+
+def test_l2b_streaming_multitrack_hybrid_and_validation(tmp_path: Path) -> None:
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    # Build 2 slope polygons in EPSG:3844: "1" (L3-rich) and "2" (L3-occluded, L2B-recovered)
+    polys = gpd.GeoDataFrame(
+        {
+            "slope_id": ["1", "2"],
+            "morpho_index": [0.40, 0.65],
+        },
+        geometry=[
+            box(580000.0, 610000.0, 582000.0, 612000.0),
+            box(584000.0, 610000.0, 586000.0, 612000.0),
+        ],
+        crs="EPSG:3844",
+    )
+
+    tr_desc, orb_desc = infer_l2b_track_and_orbit(
+        "EGMS_L2b_007_0792_IW1_VV_2020_2025_1.zip",
+        pd.DataFrame({"los_east": [0.51]}),
+    )
+    tr_asc, orb_asc = infer_l2b_track_and_orbit(
+        "EGMS_L2b_058_0275_IW1_VV_2020_2025_1.zip",
+        pd.DataFrame({"los_east": [-0.52]}),
+    )
+    assert (tr_desc, orb_desc) == ("007", "DESC")
+    assert (tr_asc, orb_asc) == ("058", "ASC")
+
+    pts_3844 = gpd.GeoDataFrame(
+        {
+            "pid": ["P1_A", "P1_B", "P2_A", "P2_B", "P2_C", "P_FAR"],
+            "vel_007": [-2.0, -2.5, -1.0, -1.2, -1.1, -9.0],
+            "vel_058": [-2.2, -2.1, -8.5, -9.0, -8.8, -9.0],
+        },
+        geometry=gpd.points_from_xy(
+            [581000.0, 581200.0, 585000.0, 585100.0, 585200.0, 595000.0],
+            [611000.0, 611100.0, 611000.0, 611050.0, 611100.0, 620000.0],
+        ),
+        crs="EPSG:3844",
+    ).to_crs("EPSG:4326")
+
+    dates_007 = pd.date_range("2021-01-03", "2023-12-25", freq="12D")
+    dates_058 = pd.date_range("2021-01-06", "2023-12-28", freq="12D")
+
+    def _write_l2b_zip(name: str, tr_dates: pd.DatetimeIndex, vel_col: str, los_e: float) -> None:
+        t_yr = (tr_dates - tr_dates[0]).days.to_numpy(dtype=float) / 365.25
+        dcols = [d.strftime("%Y%m%d") for d in tr_dates]
+        rows = []
+        for _, r in pts_3844.iterrows():
+            v = float(r[vel_col])
+            e_v, n_v = wgs84_to_epsg3035(float(r.geometry.x), float(r.geometry.y))
+            row = {
+                "pid": f"{vel_col}_{r['pid']}",
+                "longitude": float(r.geometry.x),
+                "latitude": float(r.geometry.y),
+                "easting": float(e_v),
+                "northing": float(n_v),
+                "los_east": los_e,
+                "los_north": -0.11,
+                "los_up": 0.84,
+                "temporal_coherence": 0.88,
+                "rmse_ts": 1.4,
+                "mean_velocity": v,
+            }
+            for dc, t in zip(dcols, t_yr, strict=True):
+                row[dc] = round(v * t, 2)
+            rows.append(row)
+        zp = tmp_path / "egms" / name
+        zp.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(zp, "w") as zf:
+            zf.writestr(name.replace(".zip", ".csv"), pd.DataFrame(rows).to_csv(index=False))
+
+    _write_l2b_zip("EGMS_L2b_007_0792_IW1_VV_2020_2025_1.zip", dates_007, "vel_007", 0.51)
+    _write_l2b_zip("EGMS_L2b_058_0275_IW1_VV_2020_2025_1.zip", dates_058, "vel_058", -0.52)
+
+    qa = EGMSQualityConfig(min_coherence=0.70, min_valid_epochs=20, max_rmse_mm=5.0)
+    cache_dir = tmp_path / "cache"
+    l2b_tracks, scan_sum = load_l2b_tracks_for_geometries(
+        tmp_path / "egms",
+        polys,
+        bbox_wgs84=(25.8, 46.8, 26.5, 47.2),
+        qa=qa,
+        cache_dir=cache_dir,
+    )
+    assert set(l2b_tracks.keys()) == {"007", "058"}
+    assert not scan_sum["cache_hit"]
+    assert scan_sum["n_kept_near_geometries"] == 10  # 5 inside polygons per track, P_FAR dropped
+
+    # Second call hits cache
+    l2b_cached, scan_cached = load_l2b_tracks_for_geometries(
+        tmp_path / "egms",
+        polys,
+        bbox_wgs84=(25.8, 46.8, 26.5, 47.2),
+        qa=qa,
+        cache_dir=cache_dir,
+    )
+    assert scan_cached["cache_hit"]
+    assert set(l2b_cached.keys()) == {"007", "058"}
+
+    l2b_meta, l2b_ts, track_comp = aggregate_l2b_multitrack_by_slope_unit(l2b_tracks, polys)
+    assert set(track_comp["track"]) == {"007", "058"}
+    # Poly "2" should prefer track 058 (-8.8 mm/yr) over 007 (-1.1 mm/yr)
+    meta_idx = l2b_meta.set_index("slope_id")
+    assert meta_idx.loc["2", "l2b_best_track"] == "058"
+
+    # Build synthetic L3 where Poly "1" has 12 points and Poly "2" has 0 points
+    l3_dates = pd.date_range("2021-01-01", "2023-12-25", freq="12D")
+    l3_ts = pd.DataFrame(
+        {"1": -3.0 * ((l3_dates - l3_dates[0]).days.to_numpy(float) / 365.25)},
+        index=l3_dates,
+    )
+    l3_meta = pd.DataFrame(
+        [
+            {
+                "slope_id": "1",
+                "slope_label": "Unit 1",
+                "n_egms_points": 12,
+                "n_core_points": 12,
+                "insar_coverage": "egms_observed",
+                "centroid_lon": 26.0,
+                "centroid_lat": 47.0,
+                "H_A": 0.40,
+            },
+            {
+                "slope_id": "2",
+                "slope_label": "Unit 2",
+                "n_egms_points": 0,
+                "n_core_points": 0,
+                "insar_coverage": "prior_fallback",
+                "centroid_lon": 26.1,
+                "centroid_lat": 47.0,
+                "H_A": 0.65,
+            },
+        ]
+    )
+    hyb_meta, hyb_ts, l2b_vs_l3 = build_hybrid_l3_l2b_inputs(l3_meta, l3_ts, l2b_meta, l2b_ts)
+    hyb_idx = hyb_meta.set_index("slope_id")
+    assert hyb_idx.loc["1", "insar_coverage"] == "egms_l3_2d"
+    assert hyb_idx.loc["2", "insar_coverage"] == "egms_l2b_densified"
+    assert len(l2b_vs_l3) == 2
+
+    era5 = _make_synthetic_era5("2020-12-01", "2024-01-15")
+    aligned = align_rainfall_to_revisits(era5, pd.DatetimeIndex(hyb_ts.index))
+    mod_b = compute_model_b_velocity(hyb_ts)
+    mod_c, _ = compute_model_c_changepoints(hyb_ts)
+    mod_d, _ = compute_model_d_hydro_wtc(hyb_ts, aligned, n_surrogates=6)
+    hazards = build_slope_hazards_table(hyb_meta, mod_b, mod_c, mod_d, allow_null_ha=False)
+    validate_slope_hazards(hazards, allow_null_ha=False)
+
+    # Historical validation & rehab sector check
+    p2_pt = pts_3844.loc[pts_3844["pid"] == "P2_A"].iloc[0]
+    impacts = pd.DataFrame(
+        [
+            {
+                "point_id": "CIM_1",
+                "location_name": "Test Sector",
+                "km_dn15": 250.0,
+                "lat": float(p2_pt.geometry.y),
+                "lon": float(p2_pt.geometry.x),
+                "slope_id": "2",
+                "rehab_2019_sector": True,
+            }
+        ]
+    )
+    val_df, _ = evaluate_historical_validation(hazards, impacts)
+    assert set(val_df["model"]) == {"H_A", "H_B", "H_C", "H_D"}
+    assert float(val_df.loc[val_df["model"] == "H_B", "roc_auc"].iloc[0]) == 1.0
+
+    pt_l2b, sec_l2b = evaluate_rehab_corridor_l2b(impacts, l2b_tracks, radius_m=250.0)
+    assert int(pt_l2b["n_l2b_pts"].iloc[0]) >= 2
+    assert bool(pt_l2b["active_creep_5mm"].iloc[0])
+    assert "ALL_73_POINTS" in set(sec_l2b["sector"])

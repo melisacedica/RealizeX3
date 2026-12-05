@@ -1,0 +1,39 @@
+slope_id,slope_label,H_A,n_l3_points,l3_core_vel_mm_yr,n_l2b_points,l2b_n_tracks,l2b_best_track,l2b_orbit,l2b_core_vel_mm_yr,selected_source
+16,Alexandru cel Bun / Bistrița,0.5349,2497,-6.577,172502,4,131,ASC,-6.778,egms_l3_2d
+15,Piatra Neamț,0.389,1603,-6.179,121389,4,007,DESC,-7.314,egms_l3_2d
+2,Hangu / Ruginești,0.5508,1698,-9.534,51481,4,131,ASC,-8.675,egms_l3_2d
+1,Hangu / Ruginești,0.3743,1063,-8.021,35559,4,109,DESC,-8.008,egms_l3_2d
+32,Piatra Neamț,0.514,367,-3.888,30431,4,058,ASC,-6.924,egms_l3_2d
+31,Piatra Neamț,0.4702,230,-2.669,20323,4,058,ASC,-5.957,egms_l3_2d
+8,Toplița / Valea Bistricioarei,0.4214,576,-6.658,11757,2,007,DESC,-7.704,egms_l3_2d
+7,Toplița / Valea Bistricioarei,0.4186,359,-5.985,7522,2,131,ASC,-6.567,egms_l3_2d
+37,Piatra Neamț,0.2285,68,-4.045,3937,4,058,ASC,-3.493,egms_l3_2d
+38,Piatra Neamț,0.4481,51,-5.954,3116,4,007,DESC,-5.586,egms_l3_2d
+6,Chirițeni / E. Shore,0.4806,94,-5.762,1510,4,109,DESC,-6.307,egms_l3_2d
+5,Bicaz Dam,0.4577,34,-3.295,667,4,109,DESC,-2.706,egms_l3_2d
+9,Bicaz Valley E.,0.3386,11,-2.417,185,4,058,ASC,-3.349,egms_l3_2d
+10,Bicaz Valley E.,0.4495,7,-2.018,56,4,007,DESC,-3.913,egms_l2b_densified
+18,Borsec / Corbu,0.5324,0,,7,1,007,DESC,-0.812,egms_l2b_densified
+17,Borsec / Corbu,0.4124,0,,6,2,109,DESC,1.533,egms_l2b_densified
+36,Toplița / Valea Bistricioarei,0.7071,0,,6,1,131,ASC,0.244,egms_l2b_densified
+13,Borsec / Corbu,0.3985,0,,1,1,007,DESC,-0.555,egms_l2b_densified
+23,Izvorul Alb,0.5712,0,,1,1,007,DESC,0.803,egms_l2b_densified
+11,Borsec / Corbu,0.3916,0,,0,0,,,,prior_fallback
+12,Borsec / Corbu,0.3648,0,,0,0,,,,prior_fallback
+14,Borsec / Corbu,0.4017,0,,0,0,,,,prior_fallback
+19,Bicaz Dam,0.6058,0,,0,0,,,,prior_fallback
+20,Izvorul Alb,0.6389,0,,0,0,,,,prior_fallback
+21,Izvorul Alb,0.5444,0,,0,0,,,,prior_fallback
+22,Izvorul Alb,0.5474,0,,0,0,,,,prior_fallback
+24,Izvorul Alb,0.616,0,,0,0,,,,prior_fallback
+25,Toplița / Valea Bistricioarei,0.3561,0,,0,0,,,,prior_fallback
+26,Toplița / Valea Bistricioarei,0.5145,0,,0,0,,,,prior_fallback
+27,Toplița / Valea Bistricioarei,0.3953,0,,0,0,,,,prior_fallback
+28,Toplița / Valea Bistricioarei,0.5926,0,,0,0,,,,prior_fallback
+29,Toplița / Valea Bistricioarei,0.4261,0,,0,0,,,,prior_fallback
+3,Hangu / Ruginești,0.3655,0,,0,0,,,,prior_fallback
+30,Toplița / Valea Bistricioarei,0.3778,0,,0,0,,,,prior_fallback
+33,Toplița / Valea Bistricioarei,0.1483,0,,0,0,,,,prior_fallback
+34,Toplița / Valea Bistricioarei,0.601,0,,0,0,,,,prior_fallback
+35,Toplița / Valea Bistricioarei,0.51,0,,0,0,,,,prior_fallback
+4,Hangu / Ruginești,0.4319,0,,0,0,,,,prior_fallback

@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import io
+import json
+import os
 import re
 import zipfile
+from collections.abc import Sequence
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -26,6 +30,7 @@ _LAEA_FN = 3210000.0
 
 _EPOCH_COL_RE = re.compile(r"^(?:D)?((?:19|20)\d{2})-?(\d{2})-?(\d{2})$")
 _TILE_ID_RE = re.compile(r"(E\d{2}N\d{2})", re.IGNORECASE)
+_L2B_TRACK_RE = re.compile(r"_L2B_(\d{3})_", re.IGNORECASE)
 _SUPPORTED_SUFFIXES = (".csv", ".csv.gz", ".gz", ".zip", ".parquet")
 
 
@@ -386,10 +391,31 @@ def load_egms_points(
     return pd.concat(parts, ignore_index=True)
 
 
+def infer_l2b_track_and_orbit(
+    file_path: Path | str,
+    df: pd.DataFrame | None = None,
+) -> tuple[str, str]:
+    """Infer Sentinel-1 L2B relative orbit track ID and pass direction (``ASC``/``DESC``)."""
+    name = Path(file_path).name
+    m = _L2B_TRACK_RE.search(name)
+    track = m.group(1) if m else "unknown"
+
+    orbit = "UNKNOWN"
+    if df is not None and not df.empty:
+        if "los_east" in df.columns and df["los_east"].notna().any():
+            med_e = float(pd.to_numeric(df["los_east"], errors="coerce").median())
+            orbit = "ASC" if med_e < 0.0 else "DESC"
+        elif "track_angle" in df.columns and df["track_angle"].notna().any():
+            med_ang = float(pd.to_numeric(df["track_angle"], errors="coerce").median())
+            orbit = "ASC" if med_ang > 270.0 or med_ang < 90.0 else "DESC"
+    return track, orbit
+
+
 def load_egms_by_product(
     path: Path | str,
     bbox_wgs84: tuple[float, float, float, float] | None = None,
     chunksize: int = 50_000,
+    products: Sequence[EGMSProduct] | None = None,
 ) -> dict[EGMSProduct, pd.DataFrame]:
     """Load EGMS files grouped separately by product level (L2B, L3_VERTICAL, L3_EAST_WEST)."""
     target = Path(path)
@@ -399,6 +425,11 @@ def load_egms_by_product(
     files = discover_egms_files(target) if target.is_dir() else [target]
     if target.is_dir():
         files = _filter_files_for_bbox(files, bbox_wgs84)
+    allowed_products = set(products) if products is not None else None
+    if allowed_products is not None:
+        files = [
+            p for p in files if _infer_product_from_name(p, "L2B_LOS") in allowed_products
+        ]
     if not files:
         tiles = compute_egms_tiles_for_bbox(bbox_wgs84) if bbox_wgs84 else ["E55N27", "E55N28"]
         raise FileNotFoundError(
@@ -420,6 +451,264 @@ def load_egms_by_product(
             merged = merged.drop_duplicates(subset=["pid"], keep="first").reset_index(drop=True)
         out[prod] = merged
     return out
+
+
+def _geometry_wkbs_wgs84(gdf: Any, buffer_m: float) -> list[bytes]:
+    metric = gdf.to_crs("EPSG:3844") if (gdf.crs is None or gdf.crs.is_geographic) else gdf.copy()
+    if buffer_m > 0:
+        # Simplify raster-staircase polygons before buffering (+25 m margin keeps superset)
+        geom = metric.geometry.simplify(25.0, preserve_topology=True).buffer(
+            float(buffer_m) + 25.0, quad_segs=4
+        )
+    else:
+        geom = metric.geometry.simplify(10.0, preserve_topology=True)
+    wgs = geom.to_crs("EPSG:4326")
+    return [g.wkb for g in wgs.values if g is not None and not g.is_empty]
+
+
+def _filter_l2b_chunk(
+    chunk: pd.DataFrame,
+    bbox_wgs84: tuple[float, float, float, float] | None,
+    qa: EGMSQualityConfig,
+    poly_tree: Any,
+    extra_tree: Any | None,
+) -> tuple[pd.DataFrame, int, int]:
+    from shapely import points as shp_points
+
+    clipped = _clip_chunk_to_bbox(chunk, bbox_wgs84)
+    n_raw = int(len(clipped))
+    if clipped.empty:
+        return clipped, 0, 0
+
+    cols_lower = {str(c).strip().lower(): str(c) for c in clipped.columns}
+    mask = pd.Series(True, index=clipped.index)
+    coh_col = cols_lower.get("temporal_coherence") or cols_lower.get("coherence")
+    if coh_col and clipped[coh_col].notna().any():
+        mask &= pd.to_numeric(clipped[coh_col], errors="coerce") >= qa.min_coherence
+    rmse_col = cols_lower.get("rmse_ts") or cols_lower.get("rmse")
+    if rmse_col and clipped[rmse_col].notna().any():
+        mask &= pd.to_numeric(clipped[rmse_col], errors="coerce") <= qa.max_rmse_mm
+
+    qa_sub = clipped.loc[mask]
+    n_qa = int(len(qa_sub))
+    if qa_sub.empty:
+        return qa_sub, n_raw, 0
+
+    std_sub = _standardize_columns(qa_sub, "L2B_LOS")
+    pts = shp_points(std_sub["lon"].to_numpy(dtype=float), std_sub["lat"].to_numpy(dtype=float))
+    keep_idx = set(poly_tree.query(pts, predicate="intersects")[0].tolist())
+    if extra_tree is not None:
+        keep_idx.update(extra_tree.query(pts, predicate="intersects")[0].tolist())
+    if not keep_idx:
+        return std_sub.iloc[0:0], n_raw, n_qa
+
+    kept = std_sub.iloc[sorted(keep_idx)].copy().reset_index(drop=True)
+    return kept, n_raw, n_qa
+
+
+def _process_single_l2b_archive(
+    task: tuple[
+        str,
+        list[bytes],
+        list[bytes],
+        tuple[float, float, float, float] | None,
+        EGMSQualityConfig,
+        int,
+    ],
+) -> tuple[str, pd.DataFrame | None, int, int]:
+    from shapely import from_wkb
+    from shapely.strtree import STRtree
+
+    fp_str, poly_wkbs, extra_wkbs, bbox_wgs84, qa, chunksize = task
+    fp = Path(fp_str)
+    track, _ = infer_l2b_track_and_orbit(fp)
+    poly_tree = STRtree([from_wkb(b) for b in poly_wkbs])
+    extra_tree = STRtree([from_wkb(b) for b in extra_wkbs]) if extra_wkbs else None
+
+    parts: list[pd.DataFrame] = []
+    n_raw_bbox = 0
+    n_qa_bbox = 0
+    lower = fp.name.lower()
+
+    if lower.endswith(".parquet"):
+        df_raw = pd.read_parquet(fp)
+        kept, nr, nq = _filter_l2b_chunk(df_raw, bbox_wgs84, qa, poly_tree, extra_tree)
+        n_raw_bbox += nr
+        n_qa_bbox += nq
+        if not kept.empty:
+            kept["source_file"] = fp.name
+            parts.append(kept)
+    elif lower.endswith(".zip"):
+        with zipfile.ZipFile(fp, "r") as zf:
+            csv_members = [
+                m for m in zf.namelist() if m.lower().endswith(".csv") and not m.startswith("__")
+            ]
+            for member in csv_members:
+                with zf.open(member) as raw_fh:
+                    text_fh = io.TextIOWrapper(raw_fh, encoding="utf-8", errors="replace")
+                    for chunk in pd.read_csv(
+                        text_fh, chunksize=chunksize, compression=None, low_memory=False
+                    ):
+                        kept, nr, nq = _filter_l2b_chunk(
+                            chunk, bbox_wgs84, qa, poly_tree, extra_tree
+                        )
+                        n_raw_bbox += nr
+                        n_qa_bbox += nq
+                        if not kept.empty:
+                            kept["source_file"] = fp.name
+                            parts.append(kept)
+    else:
+        for chunk in pd.read_csv(fp, chunksize=chunksize, compression="infer", low_memory=False):
+            kept, nr, nq = _filter_l2b_chunk(chunk, bbox_wgs84, qa, poly_tree, extra_tree)
+            n_raw_bbox += nr
+            n_qa_bbox += nq
+            if not kept.empty:
+                kept["source_file"] = fp.name
+                parts.append(kept)
+
+    merged = pd.concat(parts, ignore_index=True) if parts else None
+    return track, merged, n_raw_bbox, n_qa_bbox
+
+
+def load_l2b_tracks_for_geometries(
+    egms_dir: Path | str,
+    polygons_gdf: Any,
+    bbox_wgs84: tuple[float, float, float, float] | None = None,
+    qa: EGMSQualityConfig | None = None,
+    boundary_buffer_m: float = 50.0,
+    extra_points_gdf: Any | None = None,
+    extra_buffer_m: float = 250.0,
+    cache_dir: Path | str | None = None,
+    chunksize: int = 50_000,
+) -> tuple[dict[str, pd.DataFrame], dict[str, Any]]:
+    """Stream EGMS L2B archives per track and retain scatterers intersecting geometries."""
+    qa = qa or EGMSQualityConfig()
+    target = Path(egms_dir)
+    if not target.exists():
+        raise FileNotFoundError(f"EGMS path does not exist: {target}")
+
+    all_files = discover_egms_files(target) if target.is_dir() else [target]
+    l2b_files = [p for p in all_files if _infer_product_from_name(p, "L2B_LOS") == "L2B_LOS"]
+    if not l2b_files:
+        return {}, {"n_files": 0, "n_raw_bbox": 0, "n_qa_bbox": 0, "tracks": {}, "cache_hit": False}
+
+    file_sig = [
+        [p.name, p.stat().st_size, p.stat().st_mtime_ns]
+        for p in sorted(l2b_files, key=lambda item: item.name)
+    ]
+    fingerprint = {
+        "files": file_sig,
+        "bbox_wgs84": [round(float(x), 6) for x in bbox_wgs84] if bbox_wgs84 else None,
+        "qa": {
+            "min_coherence": qa.min_coherence,
+            "min_valid_epochs": qa.min_valid_epochs,
+            "max_rmse_mm": qa.max_rmse_mm,
+            "start_date": qa.start_date,
+            "end_date": qa.end_date,
+        },
+        "boundary_buffer_m": float(boundary_buffer_m),
+        "extra_buffer_m": float(extra_buffer_m),
+        "n_polygons": int(len(polygons_gdf)),
+        "n_extra_points": int(len(extra_points_gdf)) if extra_points_gdf is not None else 0,
+    }
+
+    cache_path = Path(cache_dir) if cache_dir is not None else None
+    summary_file = cache_path / "l2b_scan_summary.json" if cache_path is not None else None
+    if summary_file is not None and summary_file.exists():
+        try:
+            cached_summary = json.loads(summary_file.read_text(encoding="utf-8"))
+            if cached_summary.get("fingerprint") == fingerprint:
+                track_names = list(cached_summary.get("tracks", {}).keys())
+                cached_tracks: dict[str, pd.DataFrame] = {}
+                all_exist = True
+                for tr in track_names:
+                    pq = cache_path / f"l2b_track_{tr}.parquet"
+                    if not pq.exists():
+                        all_exist = False
+                        break
+                    cached_tracks[tr] = pd.read_parquet(pq)
+                if all_exist:
+                    cached_summary["cache_hit"] = True
+                    return cached_tracks, cached_summary
+        except (OSError, ValueError, KeyError):
+            pass
+
+    poly_wkbs = _geometry_wkbs_wgs84(polygons_gdf, boundary_buffer_m)
+    extra_wkbs = (
+        _geometry_wkbs_wgs84(extra_points_gdf, extra_buffer_m)
+        if extra_points_gdf is not None and len(extra_points_gdf) > 0
+        else []
+    )
+
+    by_track_parts: dict[str, list[pd.DataFrame]] = {}
+    n_raw_bbox = 0
+    n_qa_bbox = 0
+
+    tasks = [
+        (str(fp), poly_wkbs, extra_wkbs, bbox_wgs84, qa, chunksize) for fp in l2b_files
+    ]
+    if len(tasks) > 2:
+        max_workers = min(8, os.cpu_count() or 4, len(tasks))
+        with ProcessPoolExecutor(max_workers=max_workers) as pool:
+            results = list(pool.map(_process_single_l2b_archive, tasks))
+    else:
+        results = [_process_single_l2b_archive(t) for t in tasks]
+
+    for track, df_part, nr, nq in results:
+        n_raw_bbox += nr
+        n_qa_bbox += nq
+        if df_part is not None and not df_part.empty:
+            by_track_parts.setdefault(track, []).append(df_part)
+
+    tracks_out: dict[str, pd.DataFrame] = {}
+    track_stats: dict[str, dict[str, Any]] = {}
+    for tr, parts in sorted(by_track_parts.items()):
+        merged = pd.concat(parts, ignore_index=True)
+        if "pid" in merged.columns:
+            merged = merged.drop_duplicates(subset=["pid"], keep="first").reset_index(drop=True)
+        filtered = quality_filter_egms(merged, qa=qa)
+        if filtered.empty:
+            continue
+        _, orbit = infer_l2b_track_and_orbit(f"EGMS_L2b_{tr}_x.zip", filtered)
+        filtered["track"] = tr
+        filtered["orbit"] = orbit
+        tracks_out[tr] = filtered
+        ep_cols, ep_dates = extract_epoch_columns(filtered.columns)
+        track_stats[tr] = {
+            "orbit": orbit,
+            "n_points_kept": int(len(filtered)),
+            "n_epochs": int(len(ep_cols)),
+            "start_date": ep_dates.min().strftime("%Y-%m-%d") if len(ep_dates) else None,
+            "end_date": ep_dates.max().strftime("%Y-%m-%d") if len(ep_dates) else None,
+            "median_coherence": (
+                round(float(filtered["temporal_coherence"].median()), 3)
+                if "temporal_coherence" in filtered.columns
+                else None
+            ),
+            "median_rmse_mm": (
+                round(float(filtered["rmse"].median()), 3) if "rmse" in filtered.columns else None
+            ),
+        }
+
+    summary = {
+        "fingerprint": fingerprint,
+        "n_files": len(l2b_files),
+        "n_raw_bbox": int(n_raw_bbox),
+        "n_qa_bbox": int(n_qa_bbox),
+        "n_kept_near_geometries": int(sum(len(df) for df in tracks_out.values())),
+        "tracks": track_stats,
+        "cache_hit": False,
+    }
+
+    if cache_path is not None:
+        cache_path.mkdir(parents=True, exist_ok=True)
+        for tr, df_tr in tracks_out.items():
+            df_tr.to_parquet(cache_path / f"l2b_track_{tr}.parquet", index=False)
+        (cache_path / "l2b_scan_summary.json").write_text(
+            json.dumps(summary, indent=2), encoding="utf-8"
+        )
+
+    return tracks_out, summary
 
 
 def combine_l3_vertical_east_west(

@@ -294,7 +294,11 @@ def _spatial_join_slope_units(
         crs="EPSG:4326",
     ).to_crs(su_metric.crs)
 
-    keep_su = su_metric[[SLOPE_ID_COL, "geometry"]]
+    from shapely import get_num_coordinates
+
+    keep_su = su_metric[[SLOPE_ID_COL, "geometry"]].copy()
+    if int(get_num_coordinates(keep_su.geometry).sum()) > 50_000:
+        keep_su["geometry"] = keep_su.geometry.simplify(5.0, preserve_topology=True)
 
     # Stage 1: exact interior matches (each scatterer assigned at most once)
     in_join = gpd.sjoin(pts_gdf, keep_su, how="inner", predicate="within")
@@ -372,6 +376,7 @@ def _select_kinematic_core(
 def aggregate_by_slope_unit(
     egms_points: pd.DataFrame,
     slope_units: pd.DataFrame | Path | str | None = None,
+    boundary_buffer_m: float = 50.0,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Aggregate QA-filtered EGMS scatterer time series by ``slope_id``.
 
@@ -388,7 +393,9 @@ def aggregate_by_slope_unit(
     use_kinematic_core = False
 
     if slope_units is not None:
-        pts_with_id, ha_map, all_units_meta = _spatial_join_slope_units(egms_points, slope_units)
+        pts_with_id, ha_map, all_units_meta = _spatial_join_slope_units(
+            egms_points, slope_units, boundary_buffer_m=boundary_buffer_m
+        )
         use_kinematic_core = all_units_meta is not None
     elif SLOPE_ID_COL in egms_points.columns and egms_points[SLOPE_ID_COL].notna().all():
         pts_with_id = egms_points.copy()
@@ -1039,9 +1046,6 @@ def compute_model_d_hydro_wtc(
         )
         return empty_df, {}
 
-    reg_dates = pd.date_range(
-        slope_ts.index.min(), slope_ts.index.max(), freq=f"{dt_days}D", name="date"
-    )
     is_per_slope = isinstance(aligned_hydro, dict)
     default_hydro = (
         next(iter(aligned_hydro.values()))
@@ -1049,21 +1053,15 @@ def compute_model_d_hydro_wtc(
         else aligned_hydro
     )
 
-    def _reg_hydro_array(df_h: pd.DataFrame) -> np.ndarray:
+    def _reg_hydro_series(df_h: pd.DataFrame) -> pd.Series:
         col = (
             hydro_col
             if (hydro_col is not None and hydro_col in df_h.columns)
             else ("rain_cum_30d" if "rain_cum_30d" in df_h.columns else "precip_mm")
         )
-        return (
-            df_h[col]
-            .reindex(reg_dates.union(df_h.index))
-            .interpolate(method="time", limit_direction="both")
-            .reindex(reg_dates)
-            .to_numpy(dtype=float)
-        )
+        return df_h[col]
 
-    hydro_cache: dict[int, np.ndarray] = {}
+    hydro_cache: dict[int, pd.Series] = {}
     rows: list[dict[str, Any]] = []
     details: dict[str, dict[str, Any]] = {}
 
@@ -1076,8 +1074,8 @@ def compute_model_d_hydro_wtc(
         )
         cache_key = id(h_df)
         if cache_key not in hydro_cache:
-            hydro_cache[cache_key] = _reg_hydro_array(h_df)
-        hydro_reg = hydro_cache[cache_key]
+            hydro_cache[cache_key] = _reg_hydro_series(h_df)
+        h_series = hydro_cache[cache_key]
 
         s_raw = slope_ts[sid].dropna()
         if len(s_raw) < 18:
@@ -1095,10 +1093,19 @@ def compute_model_d_hydro_wtc(
             )
             continue
 
-        s_reg = (
-            s_raw.reindex(reg_dates.union(s_raw.index))
+        s_reg_dates = pd.date_range(
+            s_raw.index.min(), s_raw.index.max(), freq=f"{dt_days}D", name="date"
+        )
+        hydro_reg = (
+            h_series.reindex(s_reg_dates.union(h_series.index))
             .interpolate(method="time", limit_direction="both")
-            .reindex(reg_dates)
+            .reindex(s_reg_dates)
+            .to_numpy(dtype=float)
+        )
+        s_reg = (
+            s_raw.reindex(s_reg_dates.union(s_raw.index))
+            .interpolate(method="time", limit_direction="both")
+            .reindex(s_reg_dates)
             .to_numpy(dtype=float)
         )
 
@@ -1143,7 +1150,7 @@ def compute_model_d_hydro_wtc(
 
         details[sid_str] = {
             **best_wtc,
-            "dates": reg_dates,
+            "dates": s_reg_dates,
             "lag_info": best_lag,
             "mode": "detrended_elastic" if use_disp else "creep_rate",
         }
@@ -1368,3 +1375,280 @@ def evaluate_model_sensitivity(
 
     window_sensitivity = pd.DataFrame(sens_rows)
     return model_comparison, window_sensitivity
+
+
+def aggregate_l2b_multitrack_by_slope_unit(
+    l2b_by_track: dict[str, pd.DataFrame],
+    slope_units: pd.DataFrame | Path | str,
+    boundary_buffer_m: float = 50.0,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Aggregate per-track EGMS L2B scatterers onto hillslope units without mixing orbits."""
+    su_gdf = load_slope_units(slope_units)
+    su_metric = (
+        su_gdf.to_crs("EPSG:3844")
+        if (su_gdf.crs is None or su_gdf.crs.is_geographic)
+        else su_gdf.copy()
+    )
+    all_sids = su_metric[SLOPE_ID_COL].astype(str).str.strip().tolist()
+
+    per_track_meta: dict[str, pd.DataFrame] = {}
+    per_track_ts: dict[str, pd.DataFrame] = {}
+    track_comp_rows: list[dict[str, Any]] = []
+
+    for track in sorted(l2b_by_track.keys()):
+        df_tr = l2b_by_track[track]
+        if df_tr.empty:
+            continue
+        orbit = (
+            str(df_tr["orbit"].iloc[0])
+            if "orbit" in df_tr.columns and df_tr["orbit"].notna().any()
+            else "UNKNOWN"
+        )
+        meta_tr, ts_tr = aggregate_by_slope_unit(
+            df_tr, slope_units=su_metric, boundary_buffer_m=boundary_buffer_m
+        )
+        per_track_meta[track] = meta_tr.set_index(SLOPE_ID_COL)
+        per_track_ts[track] = ts_tr
+
+        for sid in ts_tr.columns:
+            sid_str = str(sid)
+            s_valid = ts_tr[sid].dropna()
+            if len(s_valid) < 3:
+                core_vel = 0.0
+            else:
+                t_yr = _years_from_index(pd.DatetimeIndex(s_valid.index))
+                core_vel = float(stats.linregress(t_yr, s_valid.to_numpy(dtype=float)).slope)
+            mrow = per_track_meta[track].loc[sid_str]
+            track_comp_rows.append(
+                {
+                    SLOPE_ID_COL: sid_str,
+                    "track": track,
+                    "orbit": orbit,
+                    "n_points": int(mrow["n_egms_points"]),
+                    "n_core_points": int(mrow["n_core_points"]),
+                    "core_vel_mm_yr": round(core_vel, 3),
+                    "unit_mean_vel_mm_yr": (
+                        float(mrow["unit_mean_vel_mm_yr"])
+                        if pd.notna(mrow["unit_mean_vel_mm_yr"])
+                        else np.nan
+                    ),
+                    "max_vel_mm_yr": (
+                        float(mrow["max_vel_mm_yr"]) if pd.notna(mrow["max_vel_mm_yr"]) else np.nan
+                    ),
+                    "mean_coherence": (
+                        float(mrow["mean_coherence"])
+                        if pd.notna(mrow["mean_coherence"])
+                        else np.nan
+                    ),
+                    "mean_rmse_mm": (
+                        float(mrow["mean_rmse_mm"]) if pd.notna(mrow["mean_rmse_mm"]) else np.nan
+                    ),
+                    "n_epochs": int(len(s_valid)),
+                }
+            )
+
+    track_comp_df = pd.DataFrame(track_comp_rows)
+    if not track_comp_df.empty:
+        track_comp_df = track_comp_df.sort_values(
+            [SLOPE_ID_COL, "n_points", "track"], ascending=[True, False, True]
+        ).reset_index(drop=True)
+
+    # Select representative track per slope_id
+    selected_series: dict[str, pd.Series] = {}
+    meta_rows: list[dict[str, Any]] = []
+
+    base_meta = next(iter(per_track_meta.values())).copy() if per_track_meta else None
+    if base_meta is None:
+        empty_ts = pd.DataFrame(index=pd.DatetimeIndex([], name="date"))
+        return pd.DataFrame(), empty_ts, track_comp_df
+
+    for sid in all_sids:
+        cand = (
+            track_comp_df[track_comp_df[SLOPE_ID_COL] == sid].copy()
+            if not track_comp_df.empty
+            else pd.DataFrame()
+        )
+        if cand.empty:
+            brow = base_meta.loc[sid]
+            meta_rows.append(
+                {
+                    SLOPE_ID_COL: sid,
+                    "slope_label": str(brow["slope_label"]),
+                    "n_egms_points": 0,
+                    "n_core_points": 0,
+                    "insar_coverage": "prior_fallback",
+                    "centroid_lon": float(brow["centroid_lon"]),
+                    "centroid_lat": float(brow["centroid_lat"]),
+                    "mean_coherence": np.nan,
+                    "mean_rmse_mm": np.nan,
+                    "vel_u_mm_yr": np.nan,
+                    "vel_e_mm_yr": np.nan,
+                    "unit_mean_vel_mm_yr": np.nan,
+                    "max_vel_mm_yr": np.nan,
+                    "H_A": float(brow["H_A"]) if pd.notna(brow["H_A"]) else np.nan,
+                    "l2b_best_track": None,
+                    "l2b_orbit": None,
+                    "l2b_n_tracks": 0,
+                    "l2b_vel_mm_yr": np.nan,
+                }
+            )
+            continue
+
+        well_supported = cand[cand["n_points"] >= 3]
+        pool = well_supported if not well_supported.empty else cand
+        pool = pool.copy()
+        pool["_abs_vel"] = pool["core_vel_mm_yr"].abs()
+        pool["_rmse_sort"] = pool["mean_rmse_mm"].fillna(99.0)
+        if float(pool["_abs_vel"].max()) >= 3.0:
+            pool = pool.sort_values(
+                ["_abs_vel", "n_points", "_rmse_sort"], ascending=[False, False, True]
+            )
+        else:
+            pool = pool.sort_values(
+                ["n_points", "_rmse_sort", "_abs_vel"], ascending=[False, True, False]
+            )
+        winner = pool.iloc[0]
+        win_track = str(winner["track"])
+        wrow = per_track_meta[win_track].loc[sid]
+
+        selected_series[sid] = per_track_ts[win_track][sid].dropna()
+        meta_rows.append(
+            {
+                SLOPE_ID_COL: sid,
+                "slope_label": str(wrow["slope_label"]),
+                "n_egms_points": int(cand["n_points"].sum()),
+                "n_core_points": int(wrow["n_core_points"]),
+                "insar_coverage": "egms_l2b_los",
+                "centroid_lon": float(wrow["centroid_lon"]),
+                "centroid_lat": float(wrow["centroid_lat"]),
+                "mean_coherence": (
+                    float(wrow["mean_coherence"]) if pd.notna(wrow["mean_coherence"]) else np.nan
+                ),
+                "mean_rmse_mm": (
+                    float(wrow["mean_rmse_mm"]) if pd.notna(wrow["mean_rmse_mm"]) else np.nan
+                ),
+                "vel_u_mm_yr": np.nan,
+                "vel_e_mm_yr": np.nan,
+                "unit_mean_vel_mm_yr": (
+                    float(wrow["unit_mean_vel_mm_yr"])
+                    if pd.notna(wrow["unit_mean_vel_mm_yr"])
+                    else np.nan
+                ),
+                "max_vel_mm_yr": (
+                    float(cand["max_vel_mm_yr"].max())
+                    if cand["max_vel_mm_yr"].notna().any()
+                    else np.nan
+                ),
+                "H_A": float(wrow["H_A"]) if pd.notna(wrow["H_A"]) else np.nan,
+                "l2b_best_track": win_track,
+                "l2b_orbit": str(winner["orbit"]),
+                "l2b_n_tracks": int(len(cand)),
+                "l2b_vel_mm_yr": round(float(winner["core_vel_mm_yr"]), 3),
+            }
+        )
+
+    l2b_meta = pd.DataFrame(meta_rows).sort_values(SLOPE_ID_COL).reset_index(drop=True)
+    l2b_ts = pd.DataFrame(selected_series).sort_index()
+    l2b_ts.index.name = "date"
+    return l2b_meta, l2b_ts, track_comp_df
+
+
+def build_hybrid_l3_l2b_inputs(
+    l3_meta: pd.DataFrame,
+    l3_ts: pd.DataFrame,
+    l2b_meta: pd.DataFrame,
+    l2b_ts: pd.DataFrame,
+    min_l3_points: int = 10,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Fuse L3 2D slope coverage with ~20 m L2B densification on L3-occluded/sparse units."""
+    l3_idx = l3_meta.copy()
+    l3_idx[SLOPE_ID_COL] = l3_idx[SLOPE_ID_COL].astype(str)
+    l3_idx = l3_idx.set_index(SLOPE_ID_COL)
+
+    l2b_idx = l2b_meta.copy()
+    l2b_idx[SLOPE_ID_COL] = l2b_idx[SLOPE_ID_COL].astype(str)
+    l2b_idx = l2b_idx.set_index(SLOPE_ID_COL)
+
+    hybrid_rows: list[dict[str, Any]] = []
+    hybrid_series: dict[str, pd.Series] = {}
+    comp_rows: list[dict[str, Any]] = []
+
+    for sid in l3_idx.index:
+        r3 = l3_idx.loc[sid]
+        has_l2b_row = sid in l2b_idx.index
+        r2 = l2b_idx.loc[sid] if has_l2b_row else None
+
+        n_l3 = int(r3["n_egms_points"])
+        n_l2b = int(r2["n_egms_points"]) if r2 is not None else 0
+
+        l3_core_vel = np.nan
+        if sid in l3_ts.columns:
+            s3 = l3_ts[sid].dropna()
+            if len(s3) >= 3:
+                t3 = _years_from_index(pd.DatetimeIndex(s3.index))
+                l3_core_vel = round(float(stats.linregress(t3, s3.to_numpy(dtype=float)).slope), 3)
+
+        l2b_vel = (
+            float(r2["l2b_vel_mm_yr"])
+            if r2 is not None and pd.notna(r2.get("l2b_vel_mm_yr"))
+            else np.nan
+        )
+        l2b_track = r2.get("l2b_best_track") if r2 is not None else None
+        l2b_orbit = r2.get("l2b_orbit") if r2 is not None else None
+        l2b_n_tracks = int(r2.get("l2b_n_tracks") or 0) if r2 is not None else 0
+
+        if n_l3 >= min_l3_points and sid in l3_ts.columns:
+            row = r3.to_dict()
+            row[SLOPE_ID_COL] = sid
+            row["insar_coverage"] = "egms_l3_2d"
+            row["primary_egms_product"] = "L3_COMBINED_2D"
+            hybrid_series[sid] = l3_ts[sid].dropna()
+        elif n_l2b > 0 and sid in l2b_ts.columns:
+            row = r2.to_dict()
+            row[SLOPE_ID_COL] = sid
+            row["insar_coverage"] = "egms_l2b_densified"
+            row["primary_egms_product"] = f"L2B_LOS_T{l2b_track}_{l2b_orbit}"
+            hybrid_series[sid] = l2b_ts[sid].dropna()
+        elif n_l3 > 0 and sid in l3_ts.columns:
+            row = r3.to_dict()
+            row[SLOPE_ID_COL] = sid
+            row["insar_coverage"] = "egms_l3_2d"
+            row["primary_egms_product"] = "L3_COMBINED_2D"
+            hybrid_series[sid] = l3_ts[sid].dropna()
+        else:
+            row = r3.to_dict()
+            row[SLOPE_ID_COL] = sid
+            row["insar_coverage"] = "prior_fallback"
+            row["primary_egms_product"] = "NONE_PRIOR_FALLBACK"
+
+        row["n_l3_points"] = n_l3
+        row["n_l2b_points"] = n_l2b
+        row["l2b_best_track"] = l2b_track
+        row["l2b_orbit"] = l2b_orbit
+        row["l2b_n_tracks"] = l2b_n_tracks
+        row["l2b_vel_mm_yr"] = l2b_vel
+        hybrid_rows.append(row)
+
+        comp_rows.append(
+            {
+                SLOPE_ID_COL: sid,
+                "slope_label": str(row.get("slope_label") or sid),
+                "H_A": float(row["H_A"]) if pd.notna(row.get("H_A")) else np.nan,
+                "n_l3_points": n_l3,
+                "l3_core_vel_mm_yr": l3_core_vel,
+                "n_l2b_points": n_l2b,
+                "l2b_n_tracks": l2b_n_tracks,
+                "l2b_best_track": l2b_track,
+                "l2b_orbit": l2b_orbit,
+                "l2b_core_vel_mm_yr": l2b_vel,
+                "selected_source": row["insar_coverage"],
+            }
+        )
+
+    hybrid_meta = pd.DataFrame(hybrid_rows).sort_values(SLOPE_ID_COL).reset_index(drop=True)
+    hybrid_ts = pd.DataFrame(hybrid_series).sort_index()
+    hybrid_ts.index.name = "date"
+    l2b_vs_l3_df = pd.DataFrame(comp_rows).sort_values(
+        ["n_l2b_points", "n_l3_points"], ascending=[False, False]
+    ).reset_index(drop=True)
+    return hybrid_meta, hybrid_ts, l2b_vs_l3_df

@@ -795,3 +795,115 @@ def plot_model_comparison_summary(
     fig.savefig(out, dpi=180)
     plt.close(fig)
     return out
+
+
+def plot_historical_validation(
+    val_models_df: pd.DataFrame,
+    point_l2b_df: pd.DataFrame,
+    output_path: Path | str,
+    watermark: str | None = None,
+) -> Path:
+    """Plot Models A-D historical validation (Cimpoesu, 2025) & 2019 rehab sector L2B velocities."""
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    fig, (ax_auc, ax_sec) = plt.subplots(
+        1, 2, figsize=(13.6, 5.4), gridspec_kw={"width_ratios": [1.0, 1.25]}, dpi=160
+    )
+
+    sub = val_models_df[val_models_df["scope"] == "all_slopes"].copy()
+    if sub.empty:
+        sub = val_models_df.copy()
+
+    if not sub.empty:
+        order = ["H_A", "H_B", "H_C", "H_D"]
+        sub["_ord"] = sub["model"].map({m: i for i, m in enumerate(order)}).fillna(9)
+        sub = sub.sort_values("_ord")
+        x = np.arange(len(sub))
+        w = 0.36
+        aucs = sub["roc_auc"].to_numpy(dtype=float)
+        caps = (sub["top6_impact_capture_pct"].to_numpy(dtype=float)) / 100.0
+        bars1 = ax_auc.bar(x - w / 2, aucs, width=w, color="#2563eb", label="ROC-AUC (Slope Hit)")
+        bars2 = ax_auc.bar(
+            x + w / 2, caps, width=w, color="#d97706", label="Top-6 Impact Capture (frac)"
+        )
+        ax_auc.axhline(0.5, color="#64748b", linestyle="--", linewidth=1.0, label="Random (0.50)")
+        for b in list(bars1) + list(bars2):
+            h = b.get_height()
+            ax_auc.text(
+                b.get_x() + b.get_width() / 2,
+                h + 0.02,
+                f"{h:.2f}",
+                ha="center",
+                va="bottom",
+                fontsize=8.0,
+            )
+        ax_auc.set_xticks(x)
+        ax_auc.set_xticklabels(sub["model"].tolist(), fontsize=9.5)
+
+    ax_auc.set_ylim(0.0, 1.12)
+    ax_auc.set_ylabel("Score / Fraction [0, 1]", fontsize=10)
+    ax_auc.set_title(
+        "Cimpoeșu (2025) 73-Impact Historical Validation", fontsize=11.2, fontweight="bold"
+    )
+    ax_auc.grid(True, axis="y", linestyle=":", alpha=0.55)
+    ax_auc.legend(loc="lower right", fontsize=8.2, frameon=True)
+    _add_watermark(ax_auc, watermark)
+
+    if (
+        not point_l2b_df.empty
+        and "location_name" in point_l2b_df.columns
+        and "p90_abs_vel_mm_yr" in point_l2b_df.columns
+    ):
+        sectors = list(dict.fromkeys(point_l2b_df["location_name"].astype(str).tolist()))
+        data = [
+            point_l2b_df.loc[
+                point_l2b_df["location_name"].astype(str) == s, "p90_abs_vel_mm_yr"
+            ]
+            .dropna()
+            .to_numpy(dtype=float)
+            for s in sectors
+        ]
+        valid_pairs = [(s, d) for s, d in zip(sectors, data, strict=True) if len(d) > 0]
+        if valid_pairs:
+            v_secs = [p[0] for p in valid_pairs]
+            v_data = [p[1] for p in valid_pairs]
+            ax_sec.boxplot(
+                v_data,
+                positions=np.arange(len(v_secs)),
+                widths=0.48,
+                patch_artist=True,
+                boxprops={"facecolor": "#bae6fd", "edgecolor": "#0369a1"},
+                medianprops={"color": "#b91c1c", "linewidth": 1.8},
+            )
+            ax_sec.axhline(
+                3.0,
+                color="#d97706",
+                linestyle="--",
+                linewidth=1.0,
+                label="Residual creep (3 mm/yr)",
+            )
+            ax_sec.axhline(
+                5.0,
+                color="#dc2626",
+                linestyle=":",
+                linewidth=1.2,
+                label="Active deformation (5 mm/yr)",
+            )
+            ax_sec.set_xticks(np.arange(len(v_secs)))
+            ax_sec.set_xticklabels(v_secs, rotation=16, ha="right", fontsize=8.5)
+            ax_sec.legend(loc="upper right", fontsize=8.2, frameon=True)
+
+    ax_sec.set_ylabel("Local L2B 90th-Percentile |Velocity| (mm/yr, 250 m)", fontsize=9.5)
+    ax_sec.set_title(
+        "2020–2025 Post-Rehab Residual Creep Along 2019 DN15 Sectors",
+        fontsize=11.2,
+        fontweight="bold",
+    )
+    ax_sec.grid(True, axis="y", linestyle=":", alpha=0.55)
+    _add_watermark(ax_sec, watermark)
+
+    fig.tight_layout()
+    fig.savefig(out, dpi=180)
+    plt.close(fig)
+    return out

@@ -1,0 +1,9 @@
+scope,model,n_slopes,n_impacted_slopes,total_impacts,roc_auc,mann_whitney_p,top6_slope_hits,top6_impact_capture_pct,top10_slope_hits,top10_impact_capture_pct,spearman_rho_count,spearman_p_count,mean_score_impacted,mean_score_unimpacted
+all_slopes,H_A,38,6,73,0.5104,0.47668,0,0.0,1,34.25,0.0136,0.93532,0.4646,0.4606
+all_slopes,H_B,38,6,73,0.6146,0.19952,0,0.0,1,34.25,0.1598,0.33788,0.4403,0.3766
+all_slopes,H_C,38,6,73,0.8438,0.0031,3,79.45,3,79.45,0.4479,0.00481,0.6391,0.4184
+all_slopes,H_D,38,6,73,0.6823,0.08361,0,0.0,1,9.59,0.232,0.16095,0.4935,0.4324
+egms_observed,H_A,19,6,73,0.5513,0.38268,2,43.84,4,60.27,0.084,0.73228,0.4646,0.4547
+egms_observed,H_B,19,6,73,0.859,0.00623,4,83.56,5,95.89,0.6202,0.00461,0.4403,0.2478
+egms_observed,H_C,19,6,73,0.859,0.00623,3,79.45,6,100.0,0.6075,0.0058,0.6391,0.3508
+egms_observed,H_D,19,6,73,0.859,0.00623,4,61.64,6,100.0,0.5809,0.00911,0.4935,0.3852

@@ -25,6 +25,10 @@ def evaluate_bicaz_feasibility(
     model_comparison: pd.DataFrame | None = None,
     window_sensitivity: pd.DataFrame | None = None,
     slope_units_source: str | None = None,
+    l2b_summary: dict[str, Any] | None = None,
+    l2b_vs_l3: pd.DataFrame | None = None,
+    historical_validation: pd.DataFrame | None = None,
+    rehab_sector_summary: pd.DataFrame | None = None,
 ) -> dict[str, Any]:
     """Evaluate spatial/temporal InSAR coverage and hydro-deformation detectability."""
     n_pts = int(qa_summary.get("n_filtered_points") or 0)
@@ -98,6 +102,14 @@ def evaluate_bicaz_feasibility(
             window_sensitivity.copy() if window_sensitivity is not None else None
         ),
         "slope_units_source": slope_units_source,
+        "l2b_summary": l2b_summary,
+        "l2b_vs_l3": l2b_vs_l3.copy() if l2b_vs_l3 is not None else None,
+        "historical_validation": (
+            historical_validation.copy() if historical_validation is not None else None
+        ),
+        "rehab_sector_summary": (
+            rehab_sector_summary.copy() if rehab_sector_summary is not None else None
+        ),
     }
 
 
@@ -198,6 +210,45 @@ def write_feasibility_report(
     if su_src:
         lines.append(f"| Hillslope units source | `{su_src}` |")
 
+    l2b_summary: dict[str, Any] | None = assessment.get("l2b_summary")
+    if l2b_summary and l2b_summary.get("n_files", 0) > 0:
+        has_cov = "insar_coverage" in hazards
+        n_l3_obs = int((hazards["insar_coverage"] == "egms_l3_2d").sum()) if has_cov else 0
+        n_l2b_dens = (
+            int((hazards["insar_coverage"] == "egms_l2b_densified").sum()) if has_cov else 0
+        )
+        tracks_desc = ", ".join(
+            f"`{t}` ({d.get('orbit')})"
+            for t, d in sorted(l2b_summary.get("tracks", {}).items())
+        )
+        lines.extend(
+            [
+                "",
+                "### 2B. Sentinel-1 EGMS Level 2B (~20 m Calibrated LOS) Densification",
+                "",
+                f"- **L2B archives scanned**: `{l2b_summary.get('n_files')}` zip files across "
+                f"tracks {tracks_desc}",
+                f"- **Corridor L2B scatterers**: `{l2b_summary.get('n_raw_bbox'):,}` raw in bbox → "
+                f"`{l2b_summary.get('n_qa_bbox'):,}` QA-filtered "
+                f"(`coherence >= 0.70`, `RMSE <= 5.0 mm`) → "
+                f"`{l2b_summary.get('n_kept_near_geometries'):,}` within hillslopes / 250 m DN15",
+                f"- **Hybrid coverage split**: `{n_l3_obs}` units scored with L3 2D (`U+E`), "
+                f"`{n_l2b_dens}` units newly recovered/densified via L2B LOS, "
+                f"`{n_prior_units}` remaining canopy-occluded prior fallback",
+                "",
+                "| Track | Orbit | Kept Scatterers | Epochs | Date Span | "
+                "Median Coherence | Median RMSE (mm) |",
+                "| :---: | :---: | ---: | ---: | :---: | ---: | ---: |",
+            ]
+        )
+        for tr, tinfo in sorted(l2b_summary.get("tracks", {}).items()):
+            lines.append(
+                f"| `{tr}` | {tinfo.get('orbit')} | {int(tinfo.get('n_points_kept', 0)):,} | "
+                f"{tinfo.get('n_epochs')} | {tinfo.get('start_date')} → {tinfo.get('end_date')} | "
+                f"{_fmt_num(tinfo.get('median_coherence'), '.3f')} | "
+                f"{_fmt_num(tinfo.get('median_rmse_mm'), '.3f')} |"
+            )
+
     has_ha = "H_A" in hazards.columns and hazards["H_A"].notna().any()
     obs_df = hazards[hazards["n_egms_points"] > 0] if "n_egms_points" in hazards else hazards
     prior_df = (
@@ -206,10 +257,13 @@ def write_feasibility_report(
         else hazards.iloc[0:0]
     )
 
+    has_src = "insar_coverage" in hazards.columns
+    src_hdr = " Source |" if has_src else ""
+    src_sep = " :--- |" if has_src else ""
     ha_hdr = " `H_A` |" if has_ha else ""
     ha_sep = " ---: |" if has_ha else ""
     sep_row = (
-        "| :--- | :--- | ---: | ---: | :---: | ---: | ---: | ---: |"
+        f"| :--- | :--- |{src_sep} ---: | ---: | :---: | ---: | ---: | ---: |"
         f"{ha_sep} ---: | ---: | ---: |"
     )
     lines.extend(
@@ -221,8 +275,8 @@ def write_feasibility_report(
             "",
             "### 3A. InSAR-Observed Hillslope Units (`n_egms_points > 0`)",
             "",
-            "| `slope_id` | Locality | Pts | Mean Vel (mm/yr) | Changepoint | ΔVel (mm/yr) | "
-            f"Peak WTC | Lag (d) |{ha_hdr} `H_B` | `H_C` | `H_D` |",
+            f"| `slope_id` | Locality |{src_hdr} Pts | Mean Vel (mm/yr) | "
+            f"Changepoint | ΔVel (mm/yr) | Peak WTC | Lag (d) |{ha_hdr} `H_B` | `H_C` | `H_D` |",
             sep_row,
         ]
     )
@@ -231,9 +285,11 @@ def write_feasibility_report(
         cp_raw = row.get("changepoint_date")
         cp = str(cp_raw) if pd.notna(cp_raw) else "—"
         loc = str(row.get("slope_label") or row["slope_id"])
+        src_val = str(row.get("insar_coverage", ""))
+        src_cell = f" `{src_val}` |" if has_src else ""
         ha_cell = f" {_fmt_num(row.get('H_A'), '.3f')} |" if has_ha else ""
         lines.append(
-            f"| `{row['slope_id']}` | {loc} | {int(row['n_egms_points'])} | "
+            f"| `{row['slope_id']}` | {loc} |{src_cell} {int(row['n_egms_points'])} | "
             f"{_fmt_num(row.get('mean_vel_mm_yr'), '+.2f')} | {cp} | "
             f"{_fmt_num(row.get('delta_vel_mm_yr'), '+.2f')} | "
             f"{_fmt_num(row.get('max_wtc_coherence'), '.3f')} | "
@@ -312,6 +368,54 @@ def write_feasibility_report(
             lines.append(
                 f"| {int(wrow['window_days'])} | {wrow['mean_h_d']:.3f} | "
                 f"{wrow['mean_wtc']:.3f} | {rho_s} |"
+            )
+
+    hist_val: pd.DataFrame | None = assessment.get("historical_validation")
+    if hist_val is not None and not hist_val.empty:
+        lines.extend(
+            [
+                "",
+                "### 3E. Historical Landslide Validation (73 Cimpoeșu 2025 DN15 Impacts)",
+                "",
+                "| Scope | Model | Slopes (Impacted) | ROC-AUC | MWU p-val | "
+                "Top-6 Hits | Top-6 Capture (%) | Top-10 Capture (%) | Count Spearman ρ |",
+                "| :--- | :---: | :---: | ---: | ---: | :---: | ---: | ---: | ---: |",
+            ]
+        )
+        for _, hrow in hist_val.iterrows():
+            lines.append(
+                f"| `{hrow['scope']}` | `{hrow['model']}` | "
+                f"{int(hrow['n_slopes'])} ({int(hrow['n_impacted_slopes'])}) | "
+                f"{_fmt_num(hrow['roc_auc'], '.3f')} | "
+                f"{_fmt_num(hrow['mann_whitney_p'], '.4f')} | "
+                f"{int(hrow['top6_slope_hits'])}/6 | "
+                f"{_fmt_num(hrow['top6_impact_capture_pct'], '.1f')}% | "
+                f"{_fmt_num(hrow['top10_impact_capture_pct'], '.1f')}% | "
+                f"{_fmt_num(hrow['spearman_rho_count'], '.3f')} |"
+            )
+
+    rehab_sec: pd.DataFrame | None = assessment.get("rehab_sector_summary")
+    if rehab_sec is not None and not rehab_sec.empty:
+        lines.extend(
+            [
+                "",
+                "### 3F. Post-2019 Rehabilitation Monitoring (2020–2025 EGMS L2B within 250 m)",
+                "",
+                "| DN15 Sector | Impact Pts | km Span | Pts w/ L2B | Mean L2B Pts/Site | "
+                "Median P90 |Vel| (mm/yr) | Max |Vel| (mm/yr) | Sites >=3 mm/yr | "
+                "Sites >=5 mm/yr |",
+                "| :--- | ---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+            ]
+        )
+        for _, rrow in rehab_sec.iterrows():
+            lines.append(
+                f"| {rrow['sector']} | {int(rrow['n_impact_points'])} | {rrow['km_range']} | "
+                f"{int(rrow['points_with_l2b'])} | "
+                f"{_fmt_num(rrow['mean_l2b_pts_per_site'], '.1f')} | "
+                f"{_fmt_num(rrow['median_p90_vel_mm_yr'], '.2f')} | "
+                f"{_fmt_num(rrow['max_vel_mm_yr'], '.2f')} | "
+                f"{_fmt_num(rrow['pct_sites_gt_3mm_yr'], '.1f')}% | "
+                f"{_fmt_num(rrow['pct_sites_gt_5mm_yr'], '.1f')}% |"
             )
 
     if assessment["is_synthetic_demo"]:

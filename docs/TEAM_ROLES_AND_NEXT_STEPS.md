@@ -8,9 +8,9 @@ This document maps out **what each team member has already completed**, **what e
 
 | Role | Owned Code & Workspace | Canonical Shared Outputs | Current Status |
 | :--- | :--- | :--- | :--- |
-| **Person 1** — *Time-Series & DSP Lead* | `src/bicaz_lifeline/insar_hydro/`, `tests/test_insar_hydro.py` | `data/shared/slope_hazards.parquet` & `.csv` | Generated locally & contract-validated (`38` units, zero nulls); ready to commit & push |
-| **Person 2** — *Spatial GIS & Geomorphology Lead* | `src/bicaz_lifeline/geomorph/`, `src/bicaz_lifeline/01_*.py`–`05_*.py` | `data/shared/slope_units.gpkg`, `data/shared/slope_edge_links.parquet` | `candidate_slopes` & `outputs/slope_edge_links.parquet` built; needs schema normalization into `data/shared/` + historical points |
-| **Person 3** — *Road Network & Lifeline Science Lead* | `src/bicaz_lifeline/network/`, `tests/test_network*.py` | `data/shared/road_edges.gpkg`, `data/shared/lii_rankings.parquet` | `road_edges.gpkg`, GHSL population & `rank` engine complete; needs expanded DN15 sweep + final `rank` run |
+| **Person 1** — *Time-Series & DSP Lead* | `src/bicaz_lifeline/insar_hydro/`, `tests/test_insar_hydro.py` | `data/shared/slope_hazards.parquet` & `.csv` | Complete (Hybrid L3+L2B, 38 units, zero nulls, Cimpoeșu 2025 validated) |
+| **Person 2** — *Spatial GIS & Geomorphology Lead* | `src/bicaz_lifeline/geomorph/`, `src/bicaz_lifeline/01_*.py`–`05_*.py` | `data/shared/slope_units.gpkg`, `data/shared/slope_edge_links.parquet` | `candidate_slopes`, crosswalk script & 73 historical impacts complete; `data/shared/` publish pending |
+| **Person 3** — *Road Network & Lifeline Science Lead* | `src/bicaz_lifeline/network/`, `tests/test_network*.py` | `data/shared/road_edges.gpkg`, `data/shared/lii_rankings.parquet` | `road_edges.gpkg`, 255-edge `dn15_full` sweep & `slope_integration` complete; official `rank` pending |
 
 ```mermaid
 flowchart LR
@@ -38,23 +38,17 @@ flowchart LR
 **Scope**: All 1D temporal signals, Sentinel-1 EGMS displacement ingestion, ERA5-Land precipitation & soil moisture forcing, Models B/C/D, and `data/shared/slope_hazards.parquet`.
 
 ### Already Completed
-- Built the complete `insar_hydro` pipeline ([egms.py](../src/bicaz_lifeline/insar_hydro/egms.py), [era5.py](../src/bicaz_lifeline/insar_hydro/era5.py), [models.py](../src/bicaz_lifeline/insar_hydro/models.py), [viz.py](../src/bicaz_lifeline/insar_hydro/viz.py), [feasibility.py](../src/bicaz_lifeline/insar_hydro/feasibility.py), [cli.py](../src/bicaz_lifeline/insar_hydro/cli.py)).
-- Processed **20,925** QA-filtered real EGMS L3 scatterers (`U` + `E`, 303 epochs `2020–2025`) and **6-station** DN15 ERA5-Land daily hydrology (`2,192` days).
-- Spatially joined EGMS scatterers onto all **38** geomorphological hillslope units (`14` InSAR-observed via sub-catchment kinematic core extraction + `24` forest-occluded units via static-prior fallback `H_A`).
-- Exported contract-validated `data/shared/slope_hazards.parquet` & `.csv` (`validate_slope_hazards(allow_null_ha=False)` PASS), Model A–D rank comparisons, and 7d–90d rainfall-window sensitivity diagnostics.
+- Built the complete `insar_hydro` pipeline ([egms.py](../src/bicaz_lifeline/insar_hydro/egms.py), [era5.py](../src/bicaz_lifeline/insar_hydro/era5.py), [models.py](../src/bicaz_lifeline/insar_hydro/models.py), [validation.py](../src/bicaz_lifeline/insar_hydro/validation.py), [viz.py](../src/bicaz_lifeline/insar_hydro/viz.py), [feasibility.py](../src/bicaz_lifeline/insar_hydro/feasibility.py), [cli.py](../src/bicaz_lifeline/insar_hydro/cli.py)).
+- Processed **20,925** QA-filtered real EGMS L3 scatterers (`U` + `E`, 303 epochs `2020–2025`), **49** EGMS Level 2B (~20 m Calibrated LOS) zip archives across 4 tracks (`007`, `058`, `109`, `131`; `889,217` QA corridor scatterers, `461,717` near hillslopes/DN15 sites), and **6-station** DN15 ERA5-Land daily hydrology (`2,192` days).
+- Performed hybrid L3+L2B spatial join onto all **38** geomorphological hillslope units (`13` L3 2D + `6` L2B-densified = `19` InSAR-observed, `19` forest-occluded prior fallback `H_A`).
+- Validated Models A–D against the **73** Cimpoeșu (2025) DN15 impacts (`H_C` ROC-AUC `0.844`, `79.5%` Top-6 capture) and measured post-2019 rehabilitation residual creep (`73/73` sites covered by L2B, median P90 `2.00 mm/yr`, `8.2% >= 3 mm/yr`).
+- Exported contract-validated `data/shared/slope_hazards.parquet` & `.csv` (`validate_slope_hazards(allow_null_ha=False)` PASS), Model A–D rank comparisons, rainfall-window sensitivity diagnostics, and draft manuscript sections ([`docs/P1_PAPER_SECTIONS.md`](P1_PAPER_SECTIONS.md)).
 
 ### What Person 1 Needs to Do Next
-1. **Publish the shared hazard handoff on a `p1/*` branch & merge to `main`**:
-   - Commit the updated `insar_hydro` code, tests, and docs, and force-add the gitignored shared handoff so Person 3 can consume it directly:
-     ```bash
-     git add -f data/shared/slope_hazards.parquet data/shared/slope_hazards.csv
-     ```
-2. **Optional precision upgrade — EGMS Level 2B (~20 m Calibrated LOS)**:
-   - Download EGMS L2B calibrated ascending/descending tiles (`E54N27`, `E54N28`, `E55N27`, `E55N28`) into `data/raw/egms/` and re-run `.venv/bin/python -m bicaz_lifeline.insar_hydro.cli` to test whether ~20 m scatterers (guardrails, bridges, retaining walls) recover deformation signals on narrow DN15 road cuts missed by 100 m L3 cells.
-3. **Re-run once if Person 2 refines hillslope polygons**:
-   - If Person 2 splits large semi-basins or publishes a revised `data/shared/slope_units.gpkg`, re-run `.venv/bin/python -m bicaz_lifeline.insar_hydro.cli` (one command automatically picks up `data/shared/slope_units.gpkg` and regenerates `slope_hazards.parquet`).
-4. **Lead the physical hazard & DSP paper/presentation sections**:
-   - Write up Sentinel-1 radar geometry, causal ERA5-Land alignment, Models B/C/D methodology, physical case studies (`S1`/`S2` Hangu-Ruginești 2025 acceleration, `S16` Alexandru cel Bun 77-day WTC lag, `S32` Piatra Neamț), rainfall-window stability, and honest SAR limitations (C-band forest decorrelation, N–S polar orbit insensitivity, 5–6 year period ceiling).
+1. **Re-run once only if Person 2 splits hillslope polygons**:
+   - If Person 2 subdivides large semi-basins or publishes a revised `data/shared/slope_units.gpkg`, re-run `.venv/bin/python -m bicaz_lifeline.insar_hydro.cli` (one command automatically hits the L2B cache or rescans and regenerates `slope_hazards.parquet`).
+2. **Coordinate final paper assembly & defense slides (target: 11 December)**:
+   - Integrate [`docs/P1_PAPER_SECTIONS.md`](P1_PAPER_SECTIONS.md) with Person 2's geomorphology/validation sections and Person 3's final `data/shared/lii_rankings.parquet` results.
 
 ---
 

@@ -1,0 +1,64 @@
+{
+  "kind": "p2_shared_slope_handoff",
+  "generated_utc": "2026-12-05T15:05:05.219843+00:00",
+  "base_revision": "b89074d2452b4a4a65b68f7393dbd87697aee359",
+  "generator": "src/bicaz_lifeline/05_slope_to_road_crosswalk.py",
+  "local_generator_adjustment": "Export slope_units in EPSG:32635 to honor docs/INTERFACES.md.",
+  "graph_sha256": "2229e39c986d50f75761cfe6e72efed7b6e2551aea196c31f324ef27c9f61eae",
+  "inputs": {
+    "candidate_slopes": {
+      "path": "data/processed/p2_geomorph/dn15_geomorphology_hazard_3844.gpkg",
+      "sha256": "31b584cfe30da51d2506bf31aab6385ec0b0d0457247b16a0edfd9409701f287"
+    },
+    "road_edges": {
+      "path": "data/shared/road_edges.gpkg",
+      "sha256": "3ebf7ef6e21800b7002d5b2b0f24af53710f8b3d0eea5dc43eb583a1cfbb49b1"
+    },
+    "road_manifest": {
+      "path": "data/shared/road_edges.manifest.json",
+      "sha256": "d0d1778c717d7dd605f14c3d835b256bd39572972566df7ac046d9dd04211204"
+    }
+  },
+  "validated_against": {
+    "hazards": {
+      "path": "data/shared/slope_hazards.parquet",
+      "sha256": "c698cb08817b36a26a40ac54a9a645b84f210520bac9700e13bb163e5706beb5"
+    },
+    "edge_metrics": {
+      "path": "data/processed/p3_network/dn15_full/edge_metrics.csv",
+      "sha256": "89290e6ad02b8858fc838e1cf160579b3949d2ddf4b390a0dccf2573ac9ba8e0"
+    },
+    "sweep_manifest": {
+      "path": "data/processed/p3_network/dn15_full/run.json",
+      "sha256": "dc53629ab44f07a3a2523c034d23a9bcee1ba412c0f9a06b36f692daba197fdc"
+    }
+  },
+  "slope_units": {
+    "layer": "slope_units",
+    "crs": "EPSG:32635",
+    "H_A_source": "morpho_index"
+  },
+  "exposure_formula": "round(clip(exp(-dist_to_edge_m / 100) * (0.4 + 0.6 * contact_ratio), 0.01, 1), 4)",
+  "uncertainty_categories": "Producer categories preserved; independent physical exposure review pending.",
+  "historical_impact_status": "Copied from upstream historical_hits; extraction provenance has not been validated.",
+  "summary": {
+    "slope_units": 38,
+    "linked_slopes": 20,
+    "slope_edge_pairs": 10817,
+    "linked_directed_edges": 5268,
+    "assessed_directed_edges": 255,
+    "assessed_edges_with_mapping": 255,
+    "assessed_physical_links": 131,
+    "assessed_slope_edge_pairs": 514,
+    "slopes_with_upstream_historical_hits": 6,
+    "category_counts": {
+      "direct": 10801,
+      "probable": 12,
+      "indirect_or_uncertain": 4
+    }
+  },
+  "outputs_sha256": {
+    "slope_units.gpkg": "05a58638e1956662e6c04d5fc4b72686a60f17a0e2f5252b89271f9765f2def2",
+    "slope_edge_links.parquet": "c0f500a4766d45c4b92ba66876a382804e82a593c7be1b6c566ba280a0e31466"
+  }
+}

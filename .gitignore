@@ -35,6 +35,13 @@ data/shared/**
 !data/shared/**/
 !data/shared/**/.gitkeep
 
+# Canonical P2 handoff generated from the existing processed slope polygons.
+!data/shared/slope_units.gpkg
+!data/shared/slope_edge_links.parquet
+!data/shared/slope_handoff.manifest.json
+!data/shared/lii_rankings.parquet
+!data/shared/lii_rankings.manifest.json
+
 # Generated outputs (track selectively if desired with `git add -f`)
 outputs/figures/*
 !outputs/figures/.gitkeep
@@ -68,6 +75,20 @@ outputs/maps/p3_dn15_full/*
 !data/processed/p3_network/slope_integration/slope_coverage.csv
 !data/processed/p3_network/slope_integration/summary.json
 !data/processed/p3_network/slope_integration/run.json
+
+# Model-ranking outputs and audited physical-link summaries.
+!data/processed/p3_network/evaluation/coverage.csv
+!data/processed/p3_network/evaluation/model_comparison.csv
+!data/processed/p3_network/evaluation/sensitivity_rankings.csv
+!data/processed/p3_network/evaluation/sensitivity_comparison.csv
+!data/processed/p3_network/evaluation/physical_link_rankings.csv
+!data/processed/p3_network/evaluation/physical_model_comparison.csv
+!data/processed/p3_network/evaluation/run.json
+!data/processed/p3_network/evaluation/review_attribution.csv
+!data/processed/p3_network/evaluation/review_delay_cap_rankings.csv
+!data/processed/p3_network/evaluation/review_sensitivity_summary.csv
+!data/processed/p3_network/evaluation/review_summary.json
+!data/processed/p3_network/evaluation/review.manifest.json
 
 # Common GIS / raster temp files
 *.tif

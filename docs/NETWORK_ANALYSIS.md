@@ -130,6 +130,11 @@ link closures only. Reverse edges of that physical link share its consequences.
 
 ## Team hazard integration
 
+The [5 December model rankings](NETWORK_MODEL_RANKINGS.md) are computed for all
+255 assessed directed edges (131 physical links), using the shared P1 scores
+and P2 geometric exposure links. That document records model comparisons,
+sensitivity, physical-link summaries, provenance and the remaining validation.
+
 The [slope-data adapter](NETWORK_SLOPE_INTEGRATION.md) now connects Person 2's
 canonical-ID crosswalk to the complete DN15 consequences without model scores.
 Run `integrate-slopes` with explicit source paths to preserve source confidence

@@ -1,0 +1,32 @@
+{
+  "kind": "ranking_interpretation_review",
+  "generated_utc": "2026-12-05T15:36:46.740100+00:00",
+  "inputs_sha256": {
+    "data/shared/lii_rankings.parquet": "edc8389c384544a3bad9cf2a251ff3e632f2312ef76af1f2f27b7f1ae7b039ae",
+    "data/shared/lii_rankings.manifest.json": "86daa82b80be1d58be815e43477500573823f2f858d1fa9a0b2e8d243598c003",
+    "data/shared/slope_hazards.parquet": "c698cb08817b36a26a40ac54a9a645b84f210520bac9700e13bb163e5706beb5",
+    "data/shared/slope_edge_links.parquet": "c0f500a4766d45c4b92ba66876a382804e82a593c7be1b6c566ba280a0e31466",
+    "data/shared/slope_units.gpkg": "05a58638e1956662e6c04d5fc4b72686a60f17a0e2f5252b89271f9765f2def2",
+    "data/shared/road_edges.gpkg": "3ebf7ef6e21800b7002d5b2b0f24af53710f8b3d0eea5dc43eb583a1cfbb49b1",
+    "data/processed/p3_network/dn15_full/edge_metrics.csv": "89290e6ad02b8858fc838e1cf160579b3949d2ddf4b390a0dccf2573ac9ba8e0",
+    "data/processed/p3_network/dn15_full/lii_sensitivity.csv": "a49a4159cfda930cbe9520bb3f0f4ee70f18fd13ad40e6b116512a3fcf82ce18",
+    "data/processed/p3_network/dn15_full/run.json": "dc53629ab44f07a3a2523c034d23a9bcee1ba412c0f9a06b36f692daba197fdc",
+    "data/processed/p3_network/evaluation/physical_link_rankings.csv": "85f4775610015463286ec2a3ac616c0bd5aeaca228b3bc7e2a041ae5abac4f4d",
+    "data/processed/p3_network/evaluation/sensitivity_rankings.csv": "ec7044d231c2302bcfd10fde9c7bd78494bd475c12320275ab7f3b38e6560756",
+    "data/processed/p2_geomorph/matched_historical_impacts.csv": "fefbacafa3a0b6761b168e585d6534512e403e3d123dbc1622871ed249b1bdda",
+    "src/bicaz_lifeline/insar_hydro/models.py": "060d9a4f48f15032b71893bf64fb6316856a4aa92b2b2538b934f294a594b43e",
+    "src/bicaz_lifeline/extract_cimpoesu_2025.py": "0e9f08cadccd2f92914e4c75e6184e50a6b5b21f6e9e59ea5bbcf27c91711076",
+    "src/bicaz_lifeline/05_slope_to_road_crosswalk.py": "e059f1d68e121ecbf6a1a80ad3799ed385b8995eb08c805d672d0552507286a0",
+    "src/bicaz_lifeline/network/pilot/facilities.csv": "10709735ba89dafebd9bf5c9e65f89eed831a07a8abd906a64d2dd1614bc8b75",
+    "configs/study_area.yaml": "a6e5b7dd4ca11d794f21bf72b8585fbc00293e267601f0c2b33a719acec19926"
+  },
+  "outputs_sha256": {
+    "data/processed/p3_network/evaluation/review_attribution.csv": "10614461cd40d4dce9b119347c929e22d0e48a1bc15e69757a32a40df201c8f7",
+    "data/processed/p3_network/evaluation/review_delay_cap_rankings.csv": "24037e93b598f5714a99a3320bd44fbcd9ab91e58971694ef0b463fa541e220a",
+    "data/processed/p3_network/evaluation/review_sensitivity_summary.csv": "7af440fb0246b42182371371a16d80e841b88258aa35e648a25463b80692b45a",
+    "data/processed/p3_network/evaluation/review_summary.json": "438e3fddfd5f49176cf1b98661aecdff38ede744f35e36c13680ec563347bd11"
+  },
+  "method": "Trace weighted hazard maxima; collapse equal directed representations; reweight existing per-cap LII with fixed hazards/exposures; min-tie ranks across physical links.",
+  "canonical_rankings_changed": false,
+  "historical_inventory_used_for_validation": false
+}

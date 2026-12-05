@@ -166,11 +166,12 @@ confidence and mixed hazard weights remain available for auditing; adapted links
 use a geometry-only proxy and await physical exposure review. The command needs
 no Person 1 scores and does not change shared handoffs or compute risk rankings.
 
-- Review provisional exposures and integrate the shared model scores into Models A–D rankings.
+- Review provisional exposures and the computed Models A–D rankings.
 - Review the proposed LII/exposure assumptions and compare them with historical evidence.
 - Validate larger graph extents, road passability, facility entrances and realistic footprints.
 
 The Week 1 graph, population-map and initial closure/LII artifacts are available
-for the saved pilot extent. Person 1's shared hazard table is present on the fetched
-main branch. Final shared risk rankings remain deferred pending model integration
-and exposure-method review; no placeholder scores are substituted.
+for the saved pilot extent. The [computed Models A–D rankings](
+../../../docs/NETWORK_MODEL_RANKINGS.md) now cover all 255 assessed directed edges,
+with a companion summary for 131 physical links. Exposure-method review and
+independent validation remain pending.

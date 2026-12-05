@@ -66,5 +66,7 @@ speeds, road passability and snapped access points still require review.
 
 The complete set of per-directed-edge consequences is available in
 `data/processed/p3_network/dn15_full/edge_metrics.csv` for later exposure joins.
-The shared `lii_rankings.parquet` remains absent: the results do not establish
-landslide hazard, failure probability or the final Models A–D risk ranking.
+The subsequent [Models A–D ranking stage](NETWORK_MODEL_RANKINGS.md) joins this
+assessment to the shared hazard/exposure tables and publishes
+`data/shared/lii_rankings.parquet`. The consequence assessment itself does not
+establish landslide hazard or failure probability.

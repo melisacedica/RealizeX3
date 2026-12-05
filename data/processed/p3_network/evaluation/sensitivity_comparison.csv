@@ -1,0 +1,17 @@
+variant,model,spearman,top_k,top_k_overlap
+baseline,A,1.0,10,1.0
+baseline,B,0.9999999999999998,10,1.0
+baseline,C,0.9999999999999998,10,1.0
+baseline,D,1.0,10,1.0
+direct_only,A,1.0,10,1.0
+direct_only,B,0.9999999999999998,10,1.0
+direct_only,C,0.9999999999999998,10,1.0
+direct_only,D,1.0,10,1.0
+equal_uncertainty,A,1.0,10,1.0
+equal_uncertainty,B,0.9999999999999998,10,1.0
+equal_uncertainty,C,0.9999999999999998,10,1.0
+equal_uncertainty,D,1.0,10,1.0
+sum_capped,A,0.9942351828275757,10,0.8
+sum_capped,B,0.9919965664415984,10,0.8
+sum_capped,C,0.9969522102808437,10,1.0
+sum_capped,D,0.996588154657777,10,0.8

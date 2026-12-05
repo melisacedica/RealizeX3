@@ -5,6 +5,11 @@ adapter joins that data to the completed DN15 closure assessment without requiri
 Person 1's model scores. It produces provisional exposure inputs and consequence
 joins, not landslide risk rankings. Shared interface definitions are unchanged.
 
+The [5 December shared handoff](SLOPE_SHARED_HANDOFF.md) now provides canonical
+`data/shared/slope_units.gpkg` and `slope_edge_links.parquet` using Person 2's
+updated geometry-only generator. The next ranking stage uses that shared table
+directly. The earlier adapter run below remains an auditable historical result.
+
 ## Computed integration
 
 The updated 3 December 2026 run uses Person 2's corrected crosswalk generator at
@@ -155,18 +160,18 @@ Person 2; no shared artifact is replaced by this command.
 
 ## Later model integration
 
-Person 1's shared hazard table is now present on main. Model scoring remains
-deliberately deferred in this change. After the exposure-method review, the
-existing `rank` workflow can consume the adapted links explicitly:
+Person 1's shared hazard table and the canonical P2 handoff have now been used
+for the [5 December Models A–D rankings](NETWORK_MODEL_RANKINGS.md). The existing
+`rank` workflow consumes the shared geometric links explicitly:
 
 ```bash
 python -m bicaz_lifeline.network rank \
   --edge-metrics data/processed/p3_network/dn15_full/edge_metrics.csv \
-  --links data/processed/p3_network/slope_integration/slope_edge_links.parquet
+  --links data/shared/slope_edge_links.parquet
 ```
 
-This command still requires real `H_A`–`H_D` and EGMS counts. It was not run for
-this integration. The current ranking engine would apply its existing category
+This command requires real `H_A`–`H_D` and EGMS counts. It was run in the later
+ranking stage. The current ranking engine applies its existing category
 multipliers to the preserved producer categories. For legacy inputs with the
 conservative fallback only, its direct-only sensitivity has no contributing
 exposures. Keep original P2 weights

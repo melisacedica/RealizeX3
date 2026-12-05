@@ -18,6 +18,11 @@
 
 See [`docs/INTERFACES.md`](../docs/INTERFACES.md) for the exact schemas expected in `data/shared/`.
 
+The generated Person 2 shared slope units and geometric exposure links are now
+available under `shared/`, together with `slope_handoff.manifest.json`. Their
+checksums, contract alignment and reproduction are documented in
+[the shared slope handoff](../docs/SLOPE_SHARED_HANDOFF.md).
+
 Person 3 commands and snapshot/export instructions are in the
 [`network` README](../src/bicaz_lifeline/network/README.md). The canonical saved road
 graph is `raw/osm/bicaz_roads.graphml`. `python -m bicaz_lifeline.network export-edges`
@@ -39,3 +44,8 @@ Its compact normalized crosswalk, consequence join, coverage tables and manifest
 are allowlisted; the duplicate polygon audit GeoPackage remains ignored. See
 [slope integration methods and results](../docs/NETWORK_SLOPE_INTEGRATION.md).
 It preserves Person 2's source inputs and does not publish shared model rankings.
+
+The subsequent Models A–D ranking is available as `shared/lii_rankings.parquet`
+with a source manifest. Diagnostics and audited physical-link summaries live
+under `processed/p3_network/evaluation/`; these compact outputs are allowlisted.
+See [computed model-ranking results](../docs/NETWORK_MODEL_RANKINGS.md).

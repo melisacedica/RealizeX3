@@ -1,0 +1,31 @@
+{
+  "kind": "model_ranking_audit",
+  "generated_utc": "2026-12-05T15:23:29.789891+00:00",
+  "inputs_sha256": {
+    "data/processed/p3_network/dn15_full/edge_metrics.csv": "89290e6ad02b8858fc838e1cf160579b3949d2ddf4b390a0dccf2573ac9ba8e0",
+    "data/shared/slope_hazards.parquet": "c698cb08817b36a26a40ac54a9a645b84f210520bac9700e13bb163e5706beb5",
+    "data/shared/slope_edge_links.parquet": "c0f500a4766d45c4b92ba66876a382804e82a593c7be1b6c566ba280a0e31466",
+    "data/shared/slope_handoff.manifest.json": "5b7be86ce659777628c07d8fd1bc87a1db8c7ba98afe9db77330c6ab527ea2f4",
+    "data/shared/slope_units.gpkg": "05a58638e1956662e6c04d5fc4b72686a60f17a0e2f5252b89271f9765f2def2",
+    "data/shared/road_edges.gpkg": "3ebf7ef6e21800b7002d5b2b0f24af53710f8b3d0eea5dc43eb583a1cfbb49b1"
+  },
+  "outputs_sha256": {
+    "data/processed/p3_network/evaluation/coverage.csv": "d149202ec088be3489fe8b5dad713cc84e407ffa51e7a760b113843520b7dd9c",
+    "data/processed/p3_network/evaluation/model_comparison.csv": "ce0f9851db5719ae32d3db33520fbdccde4f007383cde081a122278b1cb28799",
+    "data/processed/p3_network/evaluation/physical_link_rankings.csv": "85f4775610015463286ec2a3ac616c0bd5aeaca228b3bc7e2a041ae5abac4f4d",
+    "data/processed/p3_network/evaluation/physical_model_comparison.csv": "e3178af12fc8a06310df275d13a35cfa77ff8ddd6922f3e419bcc22a13574b17",
+    "data/processed/p3_network/evaluation/sensitivity_comparison.csv": "e5d0efc604dc62d3acc9f36006beb550e564e2d786c2d4bd4f23a0abc12f8f03",
+    "data/processed/p3_network/evaluation/sensitivity_rankings.csv": "ec7044d231c2302bcfd10fde9c7bd78494bd475c12320275ab7f3b38e6560756",
+    "data/shared/lii_rankings.parquet": "edc8389c384544a3bad9cf2a251ff3e632f2312ef76af1f2f27b7f1ae7b039ae",
+    "data/shared/lii_rankings.manifest.json": "86daa82b80be1d58be815e43477500573823f2f858d1fa9a0b2e8d243598c003"
+  },
+  "directed_edges": 255,
+  "physical_links": 131,
+  "physical_summary_policy": "Assert equal scores within every scenario; retain one representative; recompute min-tie ranks across physical links.",
+  "assessed_exposure_pairs": 514,
+  "assessed_category_counts": {
+    "direct": 514
+  },
+  "independent_audit": "Recomputed every A-D risk and rank for all four sensitivity variants; verified model comparisons, coverage and unchanged inputs.",
+  "validation_status": "Computed model-weighted consequence indices; physical exposure and historical inventory remain unvalidated."
+}

@@ -171,8 +171,8 @@ except ImportError as exc:
 
 links_df.to_csv(review_csv, index=False)
 
-# Pregatire strat canonic slope_units (EPSG:3844) cu slope_id str, H_A si has_historical_impact
-su_export = slopes.copy()
+# Pregatire strat canonic slope_units (EPSG:32635) cu slope_id str, H_A si has_historical_impact
+su_export = slopes.to_crs("EPSG:32635").copy()
 su_export["slope_id"] = su_export["slope_id"].astype(str)
 su_export["H_A"] = su_export["morpho_index"].astype(float)
 if "historical_hits" in su_export.columns:

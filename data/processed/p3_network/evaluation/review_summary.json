@@ -1,0 +1,79 @@
+{
+  "physical_links": 131,
+  "assessed_exposure_pairs": 514,
+  "contributing_slopes": [
+    "1",
+    "15",
+    "16",
+    "2",
+    "5",
+    "6"
+  ],
+  "category_counts": {
+    "direct": 514
+  },
+  "pairs_at_zero_distance": 432,
+  "pairs_at_full_contact": 408,
+  "lii_risk_spearman_physical": {
+    "A": 0.9989856523189858,
+    "B": 0.9976936936936938,
+    "C": 0.9972559225892561,
+    "D": 0.9987560894227562
+  },
+  "top_10_physical_winning_slopes": {
+    "A": {
+      "16": 9,
+      "6": 1
+    },
+    "B": {
+      "16": 9,
+      "2": 1
+    },
+    "C": {
+      "16": 9,
+      "2": 1
+    },
+    "D": {
+      "16": 9,
+      "6": 1
+    }
+  },
+  "contributing_slope_area_km2": {
+    "2": 184.4847,
+    "16": 96.7869,
+    "6": 19.5291,
+    "1": 113.3883,
+    "15": 60.9579,
+    "5": 9.81
+  },
+  "historical_records": 73,
+  "historical_distinct_assessed_physical_links": 13,
+  "historical_matches_per_physical_link": {
+    "single_2954471865_9950664235_0": 19,
+    "single_1804028866_3605999157_0": 13,
+    "single_13388822618_384754071_0": 10,
+    "single_3605999157_384755019_0": 9,
+    "single_384754292_384754300_0": 7,
+    "single_13392619895_1725489558_0": 3,
+    "single_13393196414_6277143843_0": 3,
+    "single_2954471868_384754054_0": 2,
+    "single_384754171_8658807949_0": 2,
+    "single_13393378787_6277142971_0": 2,
+    "single_2954471875_384754071_0": 1,
+    "single_13392619895_13392715153_0": 1,
+    "single_13392833523_13393195586_0": 1
+  },
+  "historical_records_marked_rehab_2019": 73,
+  "road_geometry_bounds_wgs84": [
+    25.6244907,
+    46.7553821,
+    26.4168062,
+    47.2874835
+  ],
+  "configured_network_bbox_wgs84": [
+    25.3,
+    46.6,
+    26.65,
+    47.45
+  ]
+}

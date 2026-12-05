@@ -1,0 +1,6 @@
+sector,n_impact_points,km_range,rehab_2019_pct,points_with_l2b,mean_l2b_pts_per_site,median_p90_vel_mm_yr,max_vel_mm_yr,pct_sites_gt_3mm_yr,pct_sites_gt_5mm_yr
+Poiana Largului - Petru Voda,18,238.0-247.0,100.0,18,3.7,2.1,4.1,11.1,0.0
+Gura Largului - Hangu,20,247.5-257.5,100.0,20,346.5,2.0,7.4,5.0,0.0
+Buhalnita - Ruginesti,18,258.1-267.0,100.0,18,167.8,2.4,8.4,16.7,0.0
+Potoci - Baraj Bicaz,17,267.6-276.0,100.0,17,152.7,1.7,3.7,0.0,0.0
+ALL_73_POINTS,73,238.0-276.0,100.0,73,172.8,2.0,8.4,8.2,0.0

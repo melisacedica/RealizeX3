@@ -9,8 +9,8 @@ This document maps out **what each team member has already completed**, **what e
 | Role | Owned Code & Workspace | Canonical Shared Outputs | Current Status |
 | :--- | :--- | :--- | :--- |
 | **Person 1** — *Time-Series & DSP Lead* | `src/bicaz_lifeline/insar_hydro/`, `tests/test_insar_hydro.py` | `data/shared/slope_hazards.parquet` & `.csv` | Complete (Hybrid L3+L2B, 38 units, zero nulls, Cimpoeșu 2025 validated) |
-| **Person 2** — *Spatial GIS & Geomorphology Lead* | `src/bicaz_lifeline/geomorph/`, `src/bicaz_lifeline/01_*.py`–`05_*.py` | `data/shared/slope_units.gpkg`, `data/shared/slope_edge_links.parquet` | `candidate_slopes`, crosswalk script & 73 historical impacts complete; `data/shared/` publish pending |
-| **Person 3** — *Road Network & Lifeline Science Lead* | `src/bicaz_lifeline/network/`, `tests/test_network*.py` | `data/shared/road_edges.gpkg`, `data/shared/lii_rankings.parquet` | `road_edges.gpkg`, 255-edge `dn15_full` sweep & `slope_integration` complete; official `rank` pending |
+| **Person 2** — *Spatial GIS & Geomorphology Lead* | `src/bicaz_lifeline/geomorph/`, `src/bicaz_lifeline/01_*.py`–`05_*.py` | `data/shared/slope_units.gpkg`, `data/shared/slope_edge_links.parquet` | Complete on `main` (`slope_handoff.manifest.json`); physical exposure review open |
+| **Person 3** — *Road Network & Lifeline Science Lead* | `src/bicaz_lifeline/network/`, `tests/test_network*.py` | `data/shared/road_edges.gpkg`, `data/shared/lii_rankings.parquet` | Complete on `main` (255 directed / 131 physical links ranked); 1 checksum sync open |
 
 ```mermaid
 flowchart LR
@@ -89,36 +89,21 @@ flowchart LR
 **Scope**: Directed travel-time OSMnx road graph (`edge_id`), GHSL population allocation, road-closure simulations, Lifeline Isolation Index (`LII`), and comparative `Models A–D` road criticality ranking (`data/shared/lii_rankings.parquet`).
 
 ### Already Completed
-- Built the modular `network` package (`graph.py`, `population.py`, `scenarios.py`, `consequences.py`, `evaluation.py`, `analysis.py`, `workflows.py`, `viz.py`, `cli.py`) with 39 passing tests.
-- Exported `data/shared/road_edges.gpkg` (`5,993` nodes, `13,422` directed edges) and allocated GHSL 2020 population (`23,208` residents across `961` road nodes).
-- Ran initial 5 single-link + 5 250 m footprint closure scenarios (`edge_metrics.csv`, `lii_sensitivity.csv`) and built the full `rank`, sensitivity, and `compare_models` framework.
+- Built the modular `network` package (`graph.py`, `population.py`, `scenarios.py`, `consequences.py`, `evaluation.py`, `analysis.py`, `workflows.py`, `viz.py`, `cli.py`) with 43 passing tests.
+- Exported `data/shared/road_edges.gpkg` (`5,993` nodes, `13,422` directed edges), allocated GHSL 2020 population (`23,208` residents across `961` road nodes), and completed the full **255-edge (131-physical-link)** `dn15_full` closure sweep + `slope_integration` adapter.
+- Published official `data/shared/lii_rankings.parquet`, `data/shared/lii_rankings.manifest.json`, `data/processed/p3_network/evaluation/` (`model_comparison.csv`, `physical_link_rankings.csv`, `sensitivity_comparison.csv`, `coverage.csv`, review audit tables), [`NETWORK_MODEL_RANKINGS.md`](NETWORK_MODEL_RANKINGS.md), and [`NETWORK_RANKING_REVIEW.md`](NETWORK_RANKING_REVIEW.md).
+- Generated comparative `Models A–D` corridor criticality figure (`outputs/figures/p3_models_abcd_road_comparison.png`).
 
 ### What Person 3 Needs to Do Next
-1. **Expand DN15 single-link closure simulations across exposed corridor segments**:
-   - Currently `scenarios.json` / `edge_metrics.csv` evaluates **5** sampled physical DN15 links (`9` directed edges), leaving `5,259` crosswalk-exposed edges in `not_simulated` status.
-   - Expand `scenarios` + `sweep` (`--max-links` or targeting all DN15 physical links intersecting `slope_edge_links.parquet` within the study corridor) so the final `Model A–D` comparison evaluates a comprehensive sample of DN15 segments rather than 5 pilot links.
-   - Verify whether `network_bbox_wgs84` adequately captures detours for all evaluated segments, and confirm vehicle-entrance coordinates for the two provisional hospital access proxies (Bicaz & Târgu Neamț) plus seasonal road-passability caveats.
-2. **Execute the official 4-Model Risk Ranking (`network rank`)**:
-   - Once `data/shared/slope_hazards.parquet` (P1) and contract-normalized `data/shared/slope_edge_links.parquet` (P2) are merged into `main`, run:
-     ```bash
-     MPLBACKEND=Agg .venv/bin/python -m bicaz_lifeline.network rank --overwrite
-     ```
-   - Inspect and commit the official outputs:
-     - `data/shared/lii_rankings.parquet` & `data/shared/lii_rankings.manifest.json`
-     - `data/processed/p3_network/evaluation/model_comparison.csv` (all 6 pairwise comparisons, especially **`C` vs `D`**)
-     - `sensitivity_rankings.csv`, `sensitivity_comparison.csv` (`baseline`, `direct_only`, `equal_uncertainty`, `sum_capped`), and `coverage.csv`.
-3. **Create final comparative criticality maps & lead the network/prioritization synthesis**:
-   - Produce corridor maps comparing `rank_A`, `rank_B`, `rank_C`, and `rank_D` (highlighting links whose priority shifts under `Model C` and `Model D`, e.g., high-LII links under rainfall-coupled slopes).
-   - Author the network modeling, LII formulation, sensitivity, and 4-model prioritization results sections of the paper and slides.
+1. **Sync `lii_rankings.manifest.json` against the L2B-densified `slope_hazards.parquet`**:
+   - PR #12 was generated against the earlier L3 `slope_hazards.parquet` (`c698cb08…`) just before PR #13 merged the L2B-densified `slope_hazards.parquet` (`8d2a4d84…`). The 6 assessed slopes (`1`, `2`, `5`, `6`, `15`, `16`) have identical `H_A–H_D` scores, so re-running `network rank --overwrite` updates the manifest hash without altering rankings.
+2. **Finalize paper & presentation synthesis (target: 11 December)**:
+   - Author the network modeling, LII formulation, sensitivity, and 4-model prioritization results sections alongside `docs/P1_PAPER_SECTIONS.md`.
 
 ---
 
 ## 5. Joint Team Execution Sequence (To Final Deliverable)
 
-Follow this exact order to avoid merge conflicts, stale graph checksums, or contract mismatches:
-
-1. **Person 1** merges `p1/*` branch containing updated `insar_hydro/` and `data/shared/slope_hazards.parquet`.
-2. **Person 2** merges `p2/*` branch containing contract-normalized `data/shared/slope_edge_links.parquet` (`direct`/`probable`/`indirect_or_uncertain`, string `slope_id`, geometric `exposure_weight`), `data/shared/slope_units.gpkg`, and populated `cimpoesu_2025_points.csv` *(if polygons change, Person 1 re-runs `insar_hydro.cli` in 1 minute to refresh `slope_hazards.parquet`)*.
-3. **Person 3** runs expanded DN15 `scenarios` + `sweep` + `rank --overwrite` and merges `data/shared/lii_rankings.parquet` + `evaluation/` diagnostics.
-4. **All 3 Leads** cross-validate top-ranked links and slopes (`H_A..H_D`, `risk_A..risk_D`) against the georeferenced Cimpoeșu (2025) impact inventory and select 2–3 flagship DN15 bottleneck case studies.
-5. **All 3 Leads** assemble the final paper, publication figures, limitations discussion, and defense presentation deck (target: **11 December**).
+1. **Person 1** — Merged (`PR #13`, `c6550fb`): hybrid L3+L2B `insar_hydro/`, `data/shared/slope_hazards.parquet`, Cimpoeșu (2025) validation & `docs/P1_PAPER_SECTIONS.md`.
+2. **Person 2 & Person 3** — Merged (`PR #12`, `6db16b2`): `data/shared/slope_units.gpkg`, `data/shared/slope_edge_links.parquet`, `data/shared/lii_rankings.parquet`, and `evaluation/` audit tables.
+3. **Final Sync & Defense Prep (Target: 11 December)** — Sync `lii_rankings.manifest.json` checksum, complete physical exposure review on `direct`/`probable`/`indirect_or_uncertain`, and assemble final manuscript & defense slides.

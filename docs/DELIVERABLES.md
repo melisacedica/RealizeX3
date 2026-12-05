@@ -24,7 +24,8 @@
 - [x] Mosaicked 30 m Copernicus DEM (GLO-30) in `EPSG:3844` and derived Priority-Flood + D8 hydrology, slope steepness, aspect, TPI, and TWI (`01_prepare_data.py`, `02_terrain_and_slopes.py`).
 - [x] Delineated **38** hillslope units (`candidate_slopes` with static geomorphology `morpho_index` baseline `H_A`) and generated DN15 geomorphology & susceptibility maps (`data/processed/p2_geomorph/dn15_geomorphology_hazard_3844.gpkg`, `harta_geomorfologica_risc_dn15.png`, `dn15_validation_table.csv`).
 - [x] Built runout-buffer road exposure crosswalk (`05_slope_to_road_crosswalk.py` → `outputs/slope_edge_links.parquet`, `10,817` links across `20` corridor hillslopes + `outputs/harta_verificare_crosswalk.png`) and populated **73** georeferenced historical DN15 landslide impact points (Cimpoeșu, 2025) in [`data/processed/p2_geomorph/cimpoesu_2025_points.csv`](../data/processed/p2_geomorph/cimpoesu_2025_points.csv) & `matched_historical_impacts.csv`.
-- [ ] Publish contract-normalized `data/shared/slope_edge_links.parquet` & `data/shared/slope_units.gpkg` directly into `data/shared/` (currently adapted locally by Person 3 under `data/processed/p3_network/slope_integration/`).
+- [x] **Shared Handoff**: Published [`data/shared/slope_edge_links.parquet`](../data/shared/slope_edge_links.parquet), [`data/shared/slope_units.gpkg`](../data/shared/slope_units.gpkg), and [`data/shared/slope_handoff.manifest.json`](../data/shared/slope_handoff.manifest.json) (see [`SLOPE_SHARED_HANDOFF.md`](SLOPE_SHARED_HANDOFF.md)).
+- [ ] Physical exposure review of the runout-buffer classification (`direct` = `10,801` / `probable` = `12` / `indirect_or_uncertain` = `4`).
 
 ---
 
@@ -32,11 +33,12 @@
 
 - [x] Built directed, travel-time-weighted OSMnx/NetworkX road graph (`5,993` nodes, `13,422` directed edges) and exported `data/shared/road_edges.gpkg` + `road_edges.manifest.json`.
 - [x] Completed full DN15 single-link closure sweep (`255` directed edges across `131` physical links in `data/processed/p3_network/dn15_full/`), slope-data adapter (`data/processed/p3_network/slope_integration/slope_edge_links.parquet` with `direct=10,801`, `probable=12`, `indirect_or_uncertain=4`), and `Models A–D` ranking/sensitivity engine (`src/bicaz_lifeline/network/evaluation.py`).
-- [ ] Verify physical exposure review & run `python -m bicaz_lifeline.network rank --edge-metrics data/processed/p3_network/dn15_full/edge_metrics.csv --links data/processed/p3_network/slope_integration/slope_edge_links.parquet --overwrite` to publish official `data/shared/lii_rankings.parquet`.
+- [x] Executed official 4-Model ranking & audit (`data/shared/lii_rankings.parquet`, `data/shared/lii_rankings.manifest.json`, `data/processed/p3_network/evaluation/`, [`NETWORK_MODEL_RANKINGS.md`](NETWORK_MODEL_RANKINGS.md), [`NETWORK_RANKING_REVIEW.md`](NETWORK_RANKING_REVIEW.md)) plus comparative corridor figure (`outputs/figures/p3_models_abcd_road_comparison.png`).
+- [ ] Re-run `network rank --overwrite` once to sync `lii_rankings.manifest.json`'s `slope_hazards_sha256` against the newly merged L2B-densified `slope_hazards.parquet` (the 6 assessed slopes `1, 2, 5, 6, 15, 16` have identical scores, so numerical rankings are unaffected).
 
 ---
 
 ## Joint Final Synthesis & End Goal
 
 - [x] Cross-validated `H_A–H_D` against the 73 georeferenced Cimpoeșu (2025) historical DN15 impact locations and monitored the 2019 rehabilitation sector via ~20 m EGMS L2B (`docs/P1_PAPER_SECTIONS.md`, `outputs/reports/p1_insar_hazard_report.md`).
-- [ ] Publish official `data/shared/lii_rankings.parquet` (Person 3), finalize comparative `Model A → B → C → D` road-criticality tables & flagship bottleneck case studies, and assemble defense presentation.
+- [ ] Finalize joint manuscript (`Model A → B → C → D` comparative synthesis & physical exposure caveats) and defense presentation deck (target: **11 December**).

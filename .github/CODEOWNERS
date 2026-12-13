@@ -1,19 +1,19 @@
-# Replace @person1, @person2, @person3 with real GitHub usernames!
-
-# Shared contracts & project config (all leads)
-/configs/                          @person1 @person2 @person3
-/docs/INTERFACES.md                @person1 @person2 @person3
-/src/bicaz_lifeline/contracts.py   @person1 @person2 @person3
-/src/bicaz_lifeline/config.py      @person1 @person2 @person3
+# Shared contracts, project config & joint deliverables (all leads)
+/configs/                          @Myserytale @melisacedica @CerberusVaeIII
+/docs/INTERFACES.md                @Myserytale @melisacedica @CerberusVaeIII
+/src/bicaz_lifeline/contracts.py   @Myserytale @melisacedica @CerberusVaeIII
+/src/bicaz_lifeline/config.py      @Myserytale @melisacedica @CerberusVaeIII
+/paper/                            @Myserytale @melisacedica @CerberusVaeIII
+/presentation/                     @Myserytale @melisacedica @CerberusVaeIII
 
 # Person 1 — InSAR & Hydrological Signal Processing (Time-Series & DSP Lead)
-/src/bicaz_lifeline/insar_hydro/   @person1
-/notebooks/01_insar_hydro/         @person1
+/src/bicaz_lifeline/insar_hydro/   @Myserytale
+/notebooks/01_insar_hydro/         @Myserytale
 
 # Person 2 — Geomorphology, Terrain & Historical Validation (Spatial GIS Lead)
-/src/bicaz_lifeline/geomorph/      @person2
-/notebooks/02_geomorph/            @person2
+/src/bicaz_lifeline/geomorph/      @melisacedica
+/notebooks/02_geomorph/            @melisacedica
 
 # Person 3 — Road Network Topology & Population Exposure (Network Science Lead)
-/src/bicaz_lifeline/network/       @person3
-/notebooks/03_network/             @person3
+/src/bicaz_lifeline/network/       @CerberusVaeIII
+/notebooks/03_network/             @CerberusVaeIII

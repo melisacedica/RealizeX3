@@ -9,6 +9,14 @@ Coupling **Sentinel-1 EGMS InSAR ground deformation**, **ERA5-Land hydro-meteoro
 
 ---
 
+## Final Deliverables
+
+- **Research Paper**: [PDF](paper/DN15_RESEARCH_PAPER.pdf) · [Markdown](paper/DN15_RESEARCH_PAPER.md) · [Typst source](paper/DN15_RESEARCH_PAPER.typ) · [Figures & generator](paper/figures/build_figures.py)
+- **Presentation & Demo**: [Slide deck (PPTX)](presentation/DN15_team_presentation_final1.pptx) · [Speaker script](presentation/DN15_team_script.md) · [2-min demo video](presentation/bicaz_lifeline_demo_2min.mp4)
+- **Companion Interactive Dashboard**: [`Myserytale/rx3-rospin-apps`](https://github.com/Myserytale/rx3-rospin-apps) (runs locally via `docker compose up --build`; the ROSPIN Azure dev deployment was archived after the presentation)
+
+---
+
 ## Architecture & Team Interfaces
 
 Three independent workstreams meet cleanly at two versioned data contracts — **`slope_id`** and **`edge_id`** — so each lead can iterate in parallel without stepping on the others' code.
@@ -102,6 +110,15 @@ bicaz-lifeline/
 │   ├── figures/              # Publication plots (dual-axis, WTC, sensitivity)
 │   ├── maps/                 # Static/interactive maps (EGMS, terrain, network)
 │   └── reports/              # Go/no-go verdict, tables, validation reports
+├── paper/
+│   ├── DN15_RESEARCH_PAPER.pdf  # Final 10-page compiled research manuscript
+│   ├── DN15_RESEARCH_PAPER.md   # Markdown manuscript
+│   ├── DN15_RESEARCH_PAPER.typ  # Typst manuscript source
+│   └── figures/              # Publication figures + build_figures.py
+├── presentation/
+│   ├── DN15_team_presentation_final1.pptx # Final presentation slides
+│   ├── DN15_team_script.md      # Five-minute team talk & demo cues
+│   └── bicaz_lifeline_demo_2min.mp4       # Two-minute workflow demo video
 ├── src/bicaz_lifeline/
 │   ├── config.py             # Paths & YAML config loader
 │   ├── contracts.py          # Shared interface schemas & lightweight validators
@@ -141,8 +158,8 @@ pytest
 
 ## Workstream Status & Deliverables
 
-- [x] **Person 1 (InSAR & Hydrology)**: Hybrid Sentinel-1 EGMS L3 2D (`20,925` scatterers) + 49-archive L2B ~20 m LOS (`889,217` QA corridor scatterers) + 6-station ERA5-Land forcing, 38-unit `EPSG:3844` spatial join (`19` InSAR-observed, `19` prior fallback), Models B–D, Cimpoeșu (2025) historical validation (`H_C` ROC-AUC `0.844`), contract-validated [`data/shared/slope_hazards.parquet`](data/shared/slope_hazards.parquet), report ([`outputs/reports/p1_insar_hazard_report.md`](outputs/reports/p1_insar_hazard_report.md)), paper sections ([`docs/P1_PAPER_SECTIONS.md`](docs/P1_PAPER_SECTIONS.md)), and executed notebook ([`notebooks/01_insar_hydro/01_insar_hydro_analysis.ipynb`](notebooks/01_insar_hydro/01_insar_hydro_analysis.ipynb)).
-- [x] **Person 2 (Geomorphology & GIS)**: GLO-30 DEM derivatives, 38 hillslope units (`data/shared/slope_units.gpkg`), crosswalk (`data/shared/slope_edge_links.parquet`), and 73 georeferenced Cimpoeșu (2025) historical DN15 impacts (`cimpoesu_2025_points.csv`, `matched_historical_impacts.csv`) completed; remaining: physical exposure review of `direct`/`probable`/`indirect_or_uncertain` labels.
-- [x] **Person 3 (Road Network & LII)**: OSMnx road graph (`data/shared/road_edges.gpkg`), GHSL 2020 population allocation, 255-edge `dn15_full` closure sweep ([`docs/NETWORK_DN15_FULL_RESULTS.md`](docs/NETWORK_DN15_FULL_RESULTS.md)), official `Models A–D` rankings ([`data/shared/lii_rankings.parquet`](data/shared/lii_rankings.parquet), [`docs/NETWORK_MODEL_RANKINGS.md`](docs/NETWORK_MODEL_RANKINGS.md)), and comparative figure (`outputs/figures/p3_models_abcd_road_comparison.png`) completed; remaining: one `network rank --overwrite` checksum refresh against the L2B-densified `slope_hazards.parquet` & final paper/slides assembly.
+- [x] **Person 1 (InSAR & Hydrology)**: Hybrid Sentinel-1 EGMS L3 2D (`20,925` scatterers) + 49-archive L2B ~20 m LOS (`889,217` QA corridor scatterers) + 6-station ERA5-Land forcing, 38-unit `EPSG:3844` spatial join (`19` InSAR-observed, `19` prior fallback), Models B–D, exploratory Cimpoeșu (2025) comparison (withheld from formal predictive ROC-AUC claims per [paper §5.4](paper/DN15_RESEARCH_PAPER.md#54-why-historical-records-were-withheld-from-predictive-validation) and [`docs/NETWORK_RANKING_REVIEW.md`](docs/NETWORK_RANKING_REVIEW.md)), contract-validated [`data/shared/slope_hazards.parquet`](data/shared/slope_hazards.parquet), report ([`outputs/reports/p1_insar_hazard_report.md`](outputs/reports/p1_insar_hazard_report.md)), paper sections ([`docs/P1_PAPER_SECTIONS.md`](docs/P1_PAPER_SECTIONS.md)), and executed notebook ([`notebooks/01_insar_hydro/01_insar_hydro_analysis.ipynb`](notebooks/01_insar_hydro/01_insar_hydro_analysis.ipynb)).
+- [x] **Person 2 (Geomorphology & GIS)**: GLO-30 DEM derivatives, 38 hillslope units (`data/shared/slope_units.gpkg`), crosswalk (`data/shared/slope_edge_links.parquet`), and 73 georeferenced Cimpoeșu (2025) historical DN15 impacts (`cimpoesu_2025_points.csv`, `matched_historical_impacts.csv`) completed; open future work: primary field audit of physical exposure (`direct`/`probable`/`indirect_or_uncertain`) and non-synthetic impact coordinates.
+- [x] **Person 3 (Road Network & LII)**: OSMnx road graph (`data/shared/road_edges.gpkg`), GHSL 2020 population allocation, 255-edge `dn15_full` closure sweep ([`docs/NETWORK_DN15_FULL_RESULTS.md`](docs/NETWORK_DN15_FULL_RESULTS.md)), official `Models A–D` rankings ([`data/shared/lii_rankings.parquet`](data/shared/lii_rankings.parquet), [`docs/NETWORK_MODEL_RANKINGS.md`](docs/NETWORK_MODEL_RANKINGS.md)), and comparative figure (`outputs/figures/p3_models_abcd_road_comparison.png`) completed; [`data/shared/lii_rankings.manifest.json`](data/shared/lii_rankings.manifest.json) is intentionally preserved as-audited (all 6 assessed slopes have byte-identical scores across both revisions), and the final paper & slides are archived in [`paper/`](paper/) and [`presentation/`](presentation/).
 
 Track full deliverables in [`docs/DELIVERABLES.md`](docs/DELIVERABLES.md) and per-role next steps in [`docs/TEAM_ROLES_AND_NEXT_STEPS.md`](docs/TEAM_ROLES_AND_NEXT_STEPS.md).
